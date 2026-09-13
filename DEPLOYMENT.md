@@ -57,37 +57,22 @@ pnpm start
 # 应用配置
 NODE_ENV=development
 PORT=3000
-
-# 钉钉配置（如需要）
-# DINGTALK_APP_KEY=your_app_key
-# DINGTALK_APP_SECRET=your_app_secret
-
-# 开发调试
-# DEBUG=true
 ```
+
+> **注意**：会话加密密钥会自动生成随机字符串，无需手动配置。
 
 ### 生产环境（Vercel）
 
 生产环境的环境变量在 Vercel Dashboard 中配置，不要提交到代码仓库。
 
-**常用环境变量**：
+**必需环境变量**：
 
-| 变量名 | 说明 | 必需 | 示例值 |
-|--------|------|------|--------|
-| `NODE_ENV` | 运行环境 | 是 | `production` |
-| `DINGTALK_APP_KEY` | 钉钉应用 Key | 视业务需求 | - |
-| `DINGTALK_APP_SECRET` | 钉钉应用 Secret | 视业务需求 | - |
-| `SESSION_SECRET` | 会话加密密钥 | 推荐 | 随机字符串 |
+| 变量名 | 说明 | 默认值 |
+|--------|------|--------|
+| `NODE_ENV` | 运行环境 | `production` |
+| `PORT` | 服务端口 | `3000` |
 
-### 生成安全密钥
-
-```bash
-# 使用 Node.js 生成随机密钥
-node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
-
-# 或使用 OpenSSL
-openssl rand -base64 32
-```
+> **注意**：会话加密密钥会自动生成随机字符串，无需手动配置。如果项目后续需要钉钉集成或其他配置，可在 Vercel Dashboard 中添加对应的环境变量。
 
 ---
 
