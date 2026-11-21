@@ -251,7 +251,7 @@ async function getTodayCheckInContext(token: string): Promise<CheckInContext> {
   if (taskState === "已签到") {
     return { status: { state: "checked_in", message: "今日临时签到已完成" }, task };
   }
-  if (taskState !== "未签到") {
+  if (taskState !== "\u672a\u7b7e\u5230" && taskState !== "\u8fdb\u884c\u4e2d") {
     const displayState = typeof taskState === "string" && taskState ? taskState : "未知";
     return {
       status: { state: "unavailable", message: `当前签到任务状态为“${displayState}”，不可提交` },

@@ -160,6 +160,24 @@ describe("校内资料和签到逻辑", () => {
     });
   });
 
+  it("进行中的任务在签到开放时间内允许签到", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("listSelfLeaveData")) {
+        return jsonResponse({ code: 200, data: { records: [] } });
+      }
+      return jsonResponse({
+        code: 200,
+        data: { records: [{ id: "task-1", formId: "form-1", qdzt: "进行中", qdsj: ["21:00", "23:30"] }] },
+      });
+    }));
+
+    await expect(getCheckInStatus("test-token")).resolves.toEqual({
+      state: "available",
+      message: "当前可以进行临时签到",
+    });
+  });
+
   it("缺少有效开放时间时不会开放签到", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
