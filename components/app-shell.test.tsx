@@ -2,7 +2,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CheckInStatus, SessionPayload, StudentProfile } from "@/lib/types";
+import type { CheckInLocation, CheckInStatus, SessionPayload, StudentProfile } from "@/lib/types";
 
 const hookState = vi.hoisted(() => ({
   stateCursor: 0,
@@ -168,5 +168,46 @@ describe("客户端会话切换", () => {
     ) as ReactElement<DashboardProps>;
     expect(secondDashboard.props.initialCheckInStatus).toBeUndefined();
     expect(secondDashboard.props.initialCheckInError).toBeUndefined();
+  });
+
+  it("没反推到坐标时禁用签到按钮，反推成功后才可提交", () => {
+    const profile: StudentProfile = {
+      studentId: "20260001",
+      dormitory: {
+        address: "橘园十一舍",
+        checkInRadius: "500 米",
+        latitude: null,
+        longitude: null,
+      },
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    };
+    const status: CheckInStatus = { state: "available", message: "当前可以进行临时签到" };
+    const location: CheckInLocation = {
+      latitude: 29.817001,
+      longitude: 106.420002,
+      isArea: true,
+      tip: "当前在签到范围内",
+      probes: 2,
+      adjusted: true,
+      radius: "500 米",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    };
+
+    const withoutLocation = renderAppShell({ stage: "authenticated", profile }, status) as ReactElement;
+    const htmlWithout = renderToStaticMarkup(withoutLocation);
+    expect(htmlWithout).toContain("尚未反推签到坐标");
+    expect(htmlWithout).toContain("请先反推签到坐标");
+
+    hookState.stateCursor = 0;
+    hookState.states.length = 0;
+    const withLocation = renderAppShell(
+      { stage: "authenticated", profile, location },
+      status,
+    ) as ReactElement;
+    const htmlWith = renderToStaticMarkup(withLocation);
+    expect(htmlWith).toContain("已反推到签到坐标");
+    expect(htmlWith).toContain("29.817001, 106.420002");
+    expect(htmlWith).toContain("执行临时签到");
+    expect(htmlWith).not.toContain("请先反推签到坐标");
   });
 });

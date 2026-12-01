@@ -6,6 +6,7 @@ import {
   Clock3,
   House,
   LoaderCircle,
+  LocateFixed,
   LogOut,
   MapPin,
   MessageCircle,
@@ -26,8 +27,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  clearCachedLocation,
+  readCachedLocation,
+  saveCachedLocation,
+} from "@/lib/check-in-cache";
 import { requestLogout } from "@/lib/client-api";
 import type {
+  CheckInLocation,
   CheckInStatus,
   DormitoryProfile,
   LoginStage,
@@ -125,11 +132,20 @@ class SessionExpiredError extends Error {
   }
 }
 
-async function readCheckInStatus(response: Response): Promise<CheckInStatus> {
-  const payload = (await response.json()) as { status?: CheckInStatus; message?: string };
+interface CheckInStatusPayload {
+  status: CheckInStatus;
+  location?: CheckInLocation;
+}
+
+async function readCheckInStatus(response: Response): Promise<CheckInStatusPayload> {
+  const payload = (await response.json()) as {
+    status?: CheckInStatus;
+    location?: CheckInLocation;
+    message?: string;
+  };
   if (response.status === 401) throw new SessionExpiredError(payload.message);
   if (!response.ok || !payload.status) throw new Error(payload.message || "签到状态查询失败");
-  return payload.status;
+  return { status: payload.status, location: payload.location };
 }
 
 function Brand() {
@@ -226,6 +242,7 @@ function LoginScreen({ stage, qrImage, expiresAt, message, onRetry }: LoginScree
     const wrongScanFlag = sessionStorage.getItem("wrongScan");
     if (wrongScanFlag) {
       sessionStorage.removeItem("wrongScan");
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- 一次性恢复白屏标记，无外部订阅可用
       setWrongScan(true);
     }
     
@@ -354,6 +371,7 @@ interface DashboardProps {
   profile: StudentProfile;
   initialCheckInStatus?: CheckInStatus;
   initialCheckInError?: string;
+  initialLocation?: CheckInLocation;
   onLogout: () => void;
   onSessionExpired: () => void;
   onProfileChange: (profile: StudentProfile) => void;
@@ -363,6 +381,7 @@ function Dashboard({
   profile,
   initialCheckInStatus,
   initialCheckInError,
+  initialLocation,
   onLogout,
   onSessionExpired,
   onProfileChange,
@@ -373,18 +392,40 @@ function Dashboard({
   const [statusLoading, setStatusLoading] = useState(!initialCheckInStatus && !initialCheckInError);
   const [submitting, setSubmitting] = useState(false);
   const [checkInError, setCheckInError] = useState(initialCheckInError);
+  // 反推坐标：服务端会话 / localStorage 缓存 / 本次反推结果，三者取先有的一个。
+  const [location, setLocation] = useState<CheckInLocation | undefined>(
+    () =>
+      initialLocation ??
+      readCachedLocation(profile.studentId, profile.dormitory?.address ?? null),
+  );
+  const [locating, setLocating] = useState(false);
+  const [locateError, setLocateError] = useState<string>();
+  const located = Boolean(location?.isArea);
   const [logoutError, setLogoutError] = useState<string>();
   const [loggingOut, setLoggingOut] = useState(false);
   const dormitory = formatDormitory(profile.dormitory);
   const dormitoryFields = useMemo(() => getDormitoryFields(profile.dormitory), [profile.dormitory]);
   const updatedAt = useMemo(() => formatUpdatedTime(profile.updatedAt), [profile.updatedAt]);
 
+  const applyLocation = useCallback(
+    (next: CheckInLocation) => {
+      setLocation(next);
+      saveCachedLocation({
+        studentId: profile.studentId,
+        address: profile.dormitory?.address ?? null,
+        location: next,
+      });
+    },
+    [profile.studentId, profile.dormitory?.address],
+  );
+
   const loadCheckInStatus = useCallback(async () => {
     setStatusLoading(true);
     try {
-      const status = await readCheckInStatus(await fetch("/api/check-in", { cache: "no-store" }));
+      const payload = await readCheckInStatus(await fetch("/api/check-in", { cache: "no-store" }));
       setCheckInError(undefined);
-      setCheckInStatus(status);
+      setCheckInStatus(payload.status);
+      if (payload.location) applyLocation(payload.location);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         onSessionExpired();
@@ -394,15 +435,17 @@ function Dashboard({
     } finally {
       setStatusLoading(false);
     }
-  }, [onSessionExpired]);
+  }, [applyLocation, onSessionExpired]);
 
   useEffect(() => {
     if (initialCheckInStatus || initialCheckInError) return;
     let cancelled = false;
     void fetch("/api/check-in", { cache: "no-store" })
       .then(readCheckInStatus)
-      .then((status) => {
-        if (!cancelled) setCheckInStatus(status);
+      .then((payload) => {
+        if (cancelled) return;
+        setCheckInStatus(payload.status);
+        if (payload.location) applyLocation(payload.location);
       })
       .catch((error: unknown) => {
         if (!cancelled && error instanceof SessionExpiredError) {
@@ -417,7 +460,7 @@ function Dashboard({
     return () => {
       cancelled = true;
     };
-  }, [initialCheckInError, initialCheckInStatus, onSessionExpired]);
+  }, [applyLocation, initialCheckInError, initialCheckInStatus, onSessionExpired]);
 
   const refreshProfile = async () => {
     setRefreshing(true);
@@ -440,12 +483,45 @@ function Dashboard({
     }
   };
 
+  const locateTemporaryCheckIn = async () => {
+    setLocating(true);
+    setLocateError(undefined);
+    setCheckInError(undefined);
+    try {
+      const response = await fetch("/api/check-in/locate", { method: "POST" });
+      const payload = (await response.json()) as { location?: CheckInLocation; message?: string };
+      if (response.status === 401) throw new SessionExpiredError(payload.message);
+      if (!response.ok || !payload.location) {
+        throw new Error(payload.message || "反推签到坐标失败");
+      }
+      applyLocation(payload.location);
+      if (!payload.location.isArea) {
+        setLocateError(`未能反推到签到范围内：${payload.location.tip}`);
+      }
+    } catch (error) {
+      if (error instanceof SessionExpiredError) {
+        onSessionExpired();
+        return;
+      }
+      setLocateError(error instanceof Error ? error.message : "反推签到坐标失败");
+    } finally {
+      setLocating(false);
+    }
+  };
+
   const submitTemporaryCheckIn = async () => {
+    // 必须反推到落在范围内的坐标才允许提交。
+    if (!located) {
+      setCheckInError("请先反推签到坐标，确认在签到范围内后再签到");
+      return;
+    }
     setSubmitting(true);
     setCheckInError(undefined);
     try {
       const response = await fetch("/api/check-in", { method: "POST" });
-      setCheckInStatus(await readCheckInStatus(response));
+      const payload = await readCheckInStatus(response);
+      setCheckInStatus(payload.status);
+      if (payload.location) applyLocation(payload.location);
     } catch (error) {
       if (error instanceof SessionExpiredError) {
         onSessionExpired();
@@ -564,6 +640,53 @@ function Dashboard({
               ) : null}
             </div>
 
+            <div className="mt-5 rounded-lg border bg-secondary/40 p-4">
+              <div className="flex items-start gap-3">
+                <span className="grid size-9 shrink-0 place-items-center rounded-md bg-background text-primary">
+                  <LocateFixed className="size-5" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">
+                    {located
+                      ? "已反推到签到坐标"
+                      : location
+                        ? "坐标未落在签到范围内"
+                        : "尚未反推签到坐标"}
+                  </p>
+                  {location ? (
+                    <p className="mt-1 break-words text-xs text-muted-foreground">
+                      {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
+                      {" · "}
+                      {location.tip}
+                      {" · "}
+                      探测 {location.probes} 次
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      签到前需要先反推经纬度，确认落在签到范围内才可提交。
+                    </p>
+                  )}
+                </div>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3 w-full sm:w-auto"
+                onClick={locateTemporaryCheckIn}
+                disabled={locating || submitting}
+              >
+                {locating ? <LoaderCircle className="animate-spin" /> : <LocateFixed />}
+                {locating ? "正在反推坐标…" : located ? "重新反推坐标" : "反推签到坐标"}
+              </Button>
+            </div>
+
+            {locateError && (
+              <Alert variant="destructive" className="mt-4">
+                <AlertTitle>反推失败</AlertTitle>
+                <AlertDescription>{locateError}</AlertDescription>
+              </Alert>
+            )}
+
             {checkInError && (
               <Alert variant="destructive" className="mt-5">
                 <AlertTitle>操作失败</AlertTitle>
@@ -574,12 +697,18 @@ function Dashboard({
             <Button
               variant="default"
               size="lg"
-              className="mt-8 w-full sm:w-auto"
+              className="mt-6 w-full sm:w-auto"
               onClick={submitTemporaryCheckIn}
-              disabled={statusLoading || submitting || checkInStatus?.state !== "available"}
+              disabled={statusLoading || submitting || locating || !located || checkInStatus?.state !== "available"}
             >
               {submitting ? <LoaderCircle className="animate-spin" /> : <Send />}
-              {submitting ? "正在提交…" : checkInStatus?.state === "checked_in" ? "今日已签到" : "执行临时签到"}
+              {submitting
+                ? "正在提交…"
+                : checkInStatus?.state === "checked_in"
+                  ? "今日已签到"
+                  : !located
+                    ? "请先反推签到坐标"
+                    : "执行临时签到"}
             </Button>
           </div>
 
@@ -772,6 +901,8 @@ function EnabledAppShell({
     setMessage(undefined);
     setUseInitialCheckInState(false);
     setStage("idle");
+    // 退出登录或会话失效时清掉反推坐标缓存，避免下一个账号复用旧坐标。
+    clearCachedLocation();
   }, []);
 
   const logout = async () => {
@@ -785,6 +916,7 @@ function EnabledAppShell({
         profile={profile}
         initialCheckInStatus={useInitialCheckInState ? initialCheckInStatus : undefined}
         initialCheckInError={useInitialCheckInState ? initialCheckInError : undefined}
+        initialLocation={useInitialCheckInState ? initialPayload.location : undefined}
         onLogout={logout}
         onSessionExpired={clearClientSession}
         onProfileChange={setProfile}

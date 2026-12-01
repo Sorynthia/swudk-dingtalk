@@ -22,6 +22,7 @@ function getInitialPayload(session: LoginSession | undefined): SessionPayload {
     qrImage: session.stage === "waiting" || session.stage === "scanned" ? session.qrImage : undefined,
     expiresAt: session.stage === "waiting" || session.stage === "scanned" ? session.expiresAt : undefined,
     profile: session.stage === "authenticated" ? session.profile : undefined,
+    location: session.stage === "authenticated" ? session.location : undefined,
   };
 }
 
