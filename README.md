@@ -70,30 +70,11 @@ pnpm start
 └── public/               # 静态资源
 ```
 
-## 部署
+## 单机部署
 
-Vercel 部署需要共享登录会话。在项目中配置 `UPSTASH_REDIS_REST_URL` 和 `UPSTASH_REDIS_REST_TOKEN`（读写 Token），保存后重新部署。
+在项目根目录使用 Node.js 24 和项目指定的 pnpm。将 `.env.example` 复制为 `.env`，按需要设置 `PORT`。安装依赖并构建后，运行 `npm start` 或 `pnpm start`。
 
-### 快速部署到 Vercel
-
-**方法 1：通过 GitHub（推荐）**
-
-1. Fork 本仓库
-2. 在 [Vercel](https://vercel.com/new) 导入项目
-3. 配置上述会话变量，点击 Deploy
-
-**方法 2：通过 CLI**
-
-```bash
-pnpm add -g vercel
-vercel --prod
-```
-
-### 详细部署文档
-
-完整的部署指南（包括环境变量配置、健康检查和常见问题排查）请参考：
-
-📖 **[DEPLOYMENT.md](./DEPLOYMENT.md)**
+每个站点使用一个常驻进程。重启后用户需重新扫码。服务器面板设置、反向代理和端口排查见[部署指南](./DEPLOYMENT.md)。
 
 ## 注意事项
 

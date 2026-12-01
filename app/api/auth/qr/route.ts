@@ -20,7 +20,7 @@ export async function POST(request: Request) {
   try {
     const cookieStore = await cookies();
     const previousSessionId = cookieStore.get(SESSION_COOKIE)?.value;
-    const previousSession = await getLoginSession(previousSessionId);
+    const previousSession = getLoginSession(previousSessionId);
     if (previousSession?.stage === "waiting" || previousSession?.stage === "scanned") {
       return NextResponse.json({
         stage: previousSession.stage,
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
 
     try {
       const session = await startDingTalkLogin();
-      await deleteLoginSession(previousSessionId);
+      deleteLoginSession(previousSessionId);
       cookieStore.set(SESSION_COOKIE, session.id, getSessionCookieOptions(request));
 
       return NextResponse.json({

@@ -29,11 +29,11 @@ function newSession(expiresAt = Date.now() + LOGIN_TTL_MS) {
 }
 
 describe("进程内临时会话", () => {
-  it("认证后保留会话并清理二维码数据", async () => {
-    const session = await newSession();
+  it("认证后保留会话并清理二维码数据", () => {
+    const session = newSession();
     authenticateSession(session, "test-secret-token", profile);
 
-    expect(await getLoginSession(session.id)).toBe(session);
+    expect(getLoginSession(session.id)).toBe(session);
     expect(session).toMatchObject({
       stage: "authenticated",
       token: "test-secret-token",
@@ -45,23 +45,23 @@ describe("进程内临时会话", () => {
     });
   });
 
-  it("删除会话后不再可访问", async () => {
-    const session = await newSession();
-    await deleteLoginSession(session.id);
-    expect(await getLoginSession(session.id)).toBeUndefined();
+  it("删除会话后不再可访问", () => {
+    const session = newSession();
+    deleteLoginSession(session.id);
+    expect(getLoginSession(session.id)).toBeUndefined();
   });
 
-  it("待扫码会话过期后返回 expired 状态", async () => {
-    const session = await newSession(Date.now() - 1);
-    expect(await getLoginSession(session.id)).toMatchObject({
+  it("待扫码会话过期后返回 expired 状态", () => {
+    const session = newSession(Date.now() - 1);
+    expect(getLoginSession(session.id)).toMatchObject({
       stage: "expired",
       message: "二维码已过期",
     });
   });
 
-  it("已删除会话不能异步认证", async () => {
-    const session = await newSession();
-    await deleteLoginSession(session.id);
+  it("已删除会话不能异步认证", () => {
+    const session = newSession();
+    deleteLoginSession(session.id);
     expect(() => authenticateSession(session, "test-token", profile)).toThrow("登录会话已失效");
   });
 

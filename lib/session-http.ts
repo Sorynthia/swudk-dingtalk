@@ -32,7 +32,7 @@ export function isSameOriginRequest(request: Request) {
 }
 
 export async function invalidateSession(request: Request, sessionId: string | undefined) {
-  await deleteLoginSession(sessionId);
+  deleteLoginSession(sessionId);
   const cookieStore = await cookies();
   cookieStore.set(SESSION_COOKIE, "", { ...getSessionCookieOptions(request), maxAge: 0 });
 }

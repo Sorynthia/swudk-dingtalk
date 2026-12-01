@@ -4,8 +4,6 @@ import { randomUUID } from "node:crypto";
 
 import type { CheckInLocation, CheckInStatus, LoginStage, SessionPayload, StudentProfile } from "@/lib/types";
 
-import { createSharedSession, deleteSharedSession, readSharedSession, updateSharedSession, usesSharedSessions } from "@/lib/shared-session";
-
 export const SESSION_COOKIE = "swu_portal_session";
 export const LOGIN_TTL_MS = 2 * 60 * 1000;
 const AUTHENTICATED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -55,20 +53,15 @@ function clearExpiredSessions(now = Date.now()) {
   }
 }
 
-export async function createLoginSession(initial: Omit<LoginSession, "id" | "createdAt">) {
+export function createLoginSession(initial: Omit<LoginSession, "id" | "createdAt">) {
   const session: LoginSession = { ...initial, id: randomUUID(), createdAt: Date.now() };
-  if (usesSharedSessions()) {
-    await createSharedSession(session);
-  } else {
-    clearExpiredSessions();
-    sessions.set(session.id, session);
-  }
+  clearExpiredSessions();
+  sessions.set(session.id, session);
   return session;
 }
 
-export async function getLoginSession(id: string | undefined) {
+export function getLoginSession(id: string | undefined) {
   if (!id) return undefined;
-  if (usesSharedSessions()) return readSharedSession(id);
   const session = sessions.get(id);
   if (!session) return undefined;
   if (session.expiresAt <= Date.now()) {
@@ -96,7 +89,7 @@ export function clearPendingLoginData(session: LoginSession) {
 
 export function authenticateSession(session: LoginSession, token: string, profile: StudentProfile) {
   if (
-    (!usesSharedSessions() && sessions.get(session.id) !== session)
+    sessions.get(session.id) !== session
     || (session.stage !== "waiting" && session.stage !== "scanned")
     || session.expiresAt <= Date.now()
   ) {
@@ -110,14 +103,8 @@ export function authenticateSession(session: LoginSession, token: string, profil
   clearPendingLoginData(session);
 }
 
-export function withSessionUpdate<T>(session: LoginSession, action: (current: LoginSession) => Promise<T>) {
-  return usesSharedSessions() ? updateSharedSession(session.id, action) : action(session);
-}
-
-export async function deleteLoginSession(id: string | undefined) {
-  if (!id) return;
-  if (usesSharedSessions()) await deleteSharedSession(id);
-  else sessions.delete(id);
+export function deleteLoginSession(id: string | undefined) {
+  if (id) sessions.delete(id);
 }
 
 export function getSessionCookieOptions(request: Request) {
