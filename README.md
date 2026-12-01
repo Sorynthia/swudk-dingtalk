@@ -72,7 +72,7 @@ pnpm start
 
 ## 部署
 
-推荐使用 Vercel 进行一键部署，享受自动 HTTPS、全球 CDN 和零配置的便利。
+Vercel 部署需要共享登录会话。在项目中配置 `UPSTASH_REDIS_REST_URL` 和 `UPSTASH_REDIS_REST_TOKEN`（读写 Token），保存后重新部署。
 
 ### 快速部署到 Vercel
 
@@ -80,7 +80,7 @@ pnpm start
 
 1. Fork 本仓库
 2. 在 [Vercel](https://vercel.com/new) 导入项目
-3. 点击 Deploy
+3. 配置上述会话变量，点击 Deploy
 
 **方法 2：通过 CLI**
 

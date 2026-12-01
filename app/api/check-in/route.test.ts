@@ -17,6 +17,7 @@ vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => ({ get: vi.fn(() => ({ value: "session-id" })) })),
 }));
 vi.mock("@/lib/session-store", () => ({
+  withSessionUpdate: (session: typeof mocks.session, action: (current: typeof mocks.session) => unknown) => action(session),
   SESSION_COOKIE: "swu_portal_session",
   getLoginSession: vi.fn(() => mocks.session),
 }));

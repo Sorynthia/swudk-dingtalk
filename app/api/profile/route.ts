@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
 import {
+  withSessionUpdate,
   getLoginSession,
   SESSION_COOKIE,
 } from "@/lib/session-store";
@@ -16,14 +17,17 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   if (!isServiceEnabled()) return serviceUnavailableResponse();
   const cookieStore = await cookies();
-  const session = getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
+  const session = await getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
   if (!session?.token || session.stage !== "authenticated") {
     return NextResponse.json({ message: "请重新登录" }, { status: 401 });
   }
 
   try {
-    session.profile = await getStudentProfile(session.token);
-    return NextResponse.json({ profile: session.profile });
+    const profile = await withSessionUpdate(session, async (current) => {
+      current.profile = await getStudentProfile(current.token!);
+      return current.profile;
+    });
+    return NextResponse.json({ profile });
   } catch (error) {
     if (isSwuUnauthorizedError(error)) {
       await invalidateSession(request, session.id);

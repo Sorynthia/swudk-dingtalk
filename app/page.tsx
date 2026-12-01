@@ -32,7 +32,12 @@ export default async function HomePage() {
   }
 
   const cookieStore = await cookies();
-  let session = getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
+  let session: LoginSession | undefined;
+  try {
+    session = await getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
+  } catch {
+    return <AppShell serviceEnabled initialPayload={{ stage: "error", message: "登录会话暂时不可用，请稍后重试" }} />;
+  }
   let initialPayload = getInitialPayload(session);
   let initialCheckInStatus: CheckInStatus | undefined;
   let initialCheckInError: string | undefined;
@@ -42,7 +47,7 @@ export default async function HomePage() {
       initialCheckInStatus = await getCheckInStatus(session.token);
     } catch (error) {
       if (isSwuUnauthorizedError(error)) {
-        deleteLoginSession(session.id);
+        await deleteLoginSession(session.id);
         session = undefined;
         initialPayload = getInitialPayload(undefined);
       } else {

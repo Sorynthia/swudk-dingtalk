@@ -59,7 +59,7 @@ NODE_ENV=development
 PORT=3000
 ```
 
-> **注意**：会话加密密钥会自动生成随机字符串，无需手动配置。
+单进程本地开发默认使用内存会话。
 
 ### 生产环境（Vercel）
 
@@ -69,10 +69,10 @@ PORT=3000
 
 | 变量名 | 说明 | 默认值 |
 |--------|------|--------|
-| `NODE_ENV` | 运行环境 | `production` |
-| `PORT` | 服务端口 | `3000` |
+| `UPSTASH_REDIS_REST_URL` | 登录会话数据库的 HTTPS REST URL | 必填 |
+| `UPSTASH_REDIS_REST_TOKEN` | 同一数据库的读写 Token | 必填 |
 
-> **注意**：会话加密密钥会自动生成随机字符串，无需手动配置。如果项目后续需要钉钉集成或其他配置，可在 Vercel Dashboard 中添加对应的环境变量。
+在 Vercel 项目中连接 Upstash Redis，确认这两个服务端变量已配置到目标环境，再重新部署。Preview 和 Production 使用各自的数据库。二维码有效期为 2 分钟，登录成功后会话有效期为 7 天。升级前生成的二维码需要重新生成。
 
 ---
 
@@ -92,9 +92,9 @@ Vercel 是推荐的部署平台，提供自动 HTTPS、CDN 加速和零配置部
    - 选择你 Fork 的 `swudk-dingtalk` 仓库
    - 框架会自动识别为 **Next.js**
 
-4. **配置环境变量**（可选）
+4. **配置共享会话数据库**
    - 在 "Environment Variables" 部分添加生产环境变量
-   - 例如 `NODE_ENV` = `production`
+   - 填入上表的 Redis REST URL 和读写 Token
 
 5. **点击 Deploy**
    - 等待 2-3 分钟完成构建和部署
@@ -173,10 +173,10 @@ vercel env add
 
 ```bash
 # 添加生产环境变量
-vercel env add SESSION_SECRET production
+vercel env add UPSTASH_REDIS_REST_URL production
 
-# 添加所有环境的变量
-vercel env add DINGTALK_APP_KEY
+# 添加会话数据库读写凭据
+vercel env add UPSTASH_REDIS_REST_TOKEN production
 ```
 
 ### Vercel 自动部署

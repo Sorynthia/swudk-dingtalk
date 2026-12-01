@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import { getLoginSession, SESSION_COOKIE } from "@/lib/session-store";
+import { getLoginSession, withSessionUpdate, SESSION_COOKIE } from "@/lib/session-store";
 import { invalidateSession } from "@/lib/session-http";
 import {
   getCheckInStatus,
@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 async function getAuthenticatedSession() {
   const cookieStore = await cookies();
-  const session = getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
+  const session = await getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
   return session?.stage === "authenticated" && session.token ? session : undefined;
 }
 
@@ -44,13 +44,16 @@ export async function POST(request: Request) {
   if (!session?.token) return NextResponse.json({ message: "请重新登录" }, { status: 401 });
 
   try {
-    if (!session.checkInPromise) {
-      // 只认会话里已反推并通过 verify 的坐标，没反推就不提交。
-      session.checkInPromise = submitCheckIn(session.token, session.location).finally(() => {
-        session.checkInPromise = undefined;
-      });
-    }
-    return NextResponse.json({ status: await session.checkInPromise });
+    const status = await withSessionUpdate(session, async (current) => {
+      if (!current.checkInPromise) {
+        // 只认会话里已反推并通过 verify 的坐标，没反推就不提交。
+        current.checkInPromise = submitCheckIn(current.token!, current.location).finally(() => {
+          current.checkInPromise = undefined;
+        });
+      }
+      return current.checkInPromise;
+    });
+    return NextResponse.json({ status });
   } catch (error) {
     if (isSwuUnauthorizedError(error)) {
       await invalidateSession(request, session.id);

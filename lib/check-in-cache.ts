@@ -49,10 +49,9 @@ export function readCachedLocation(
 ): CheckInLocation | undefined {
   const target = storage();
   if (!target) return undefined;
-  const raw = target.getItem(CHECKIN_CACHE_KEY);
-  if (!raw) return undefined;
-
   try {
+    const raw = target.getItem(CHECKIN_CACHE_KEY);
+    if (!raw) return undefined;
     const parsed = JSON.parse(raw) as Partial<CachedCheckInLocation>;
     if (parsed.studentId !== studentId) return undefined;
     if ((parsed.address ?? null) !== (address ?? null)) return undefined;

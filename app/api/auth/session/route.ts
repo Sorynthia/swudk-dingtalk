@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   if (!isServiceEnabled()) return serviceUnavailableResponse();
   const cookieStore = await cookies();
-  const session = getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
+  const session = await getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
   if (!session) return NextResponse.json({ stage: "unauthenticated" });
 
   return NextResponse.json({
@@ -30,7 +30,7 @@ export async function GET() {
 
 export async function DELETE(request: Request) {
   const cookieStore = await cookies();
-  deleteLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
+  await deleteLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
   cookieStore.set(SESSION_COOKIE, "", { ...getSessionCookieOptions(request), maxAge: 0 });
   return NextResponse.json({ stage: "unauthenticated" });
 }

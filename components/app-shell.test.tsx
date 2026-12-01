@@ -123,6 +123,18 @@ describe("客户端会话切换", () => {
     );
   });
 
+  it("轮询或生成二维码收到 401 时显示重新扫码入口", async () => {
+    const initial = { stage: "unauthenticated" } as const;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      stage: "unauthenticated", message: "登录会话不存在或已过期",
+    }, { status: 401 })));
+    const login = renderAppShell(initial) as ReactElement<LoginProps>;
+    await login.props.onRetry();
+    const html = renderToStaticMarkup(renderAppShell(initial));
+    expect(html).toContain("登录会话不存在或已过期");
+    expect(html).toContain("重新生成二维码");
+  });
+
   it("重新登录后不复用首次服务端渲染的签到状态", async () => {
     const firstProfile: StudentProfile = {
       studentId: "20260001",

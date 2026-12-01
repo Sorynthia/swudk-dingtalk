@@ -82,6 +82,11 @@ describe("反推坐标的 localStorage 缓存", () => {
     expect(readCachedLocation("20260001", "橘园十一舍")).toBeUndefined();
   });
 
+  it("浏览器禁止读取存储时仍能进入登录后的页面", () => {
+    vi.spyOn(window.localStorage, "getItem").mockImplementation(() => { throw new Error("access denied"); });
+    expect(readCachedLocation("20260001", null)).toBeUndefined();
+  });
+
   it("没有 window 时读写都不抛错", () => {
     vi.unstubAllGlobals();
     expect(() =>

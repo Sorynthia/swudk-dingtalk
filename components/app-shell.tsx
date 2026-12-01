@@ -17,7 +17,6 @@ import {
   ShieldCheck,
   Sparkles,
   Smartphone,
-  Clock,
   CalendarCheck,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -243,37 +242,7 @@ interface LoginScreenProps {
 }
 
 function LoginScreen({ stage, qrImage, expiresAt, message, onRetry }: LoginScreenProps) {
-  const [wrongScan, setWrongScan] = useState(false);
   const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    if (stage !== "waiting" && stage !== "scanned") return;
-    
-    // 检测是否从白屏返回
-    const wrongScanFlag = sessionStorage.getItem("wrongScan");
-    if (wrongScanFlag) {
-      sessionStorage.removeItem("wrongScan");
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- 一次性恢复白屏标记，无外部订阅可用
-      setWrongScan(true);
-    }
-    
-    const handleBeforeUnload = () => {
-      sessionStorage.setItem("wrongScan", "1");
-    };
-    
-    const handlePageShow = (e: PageTransitionEvent) => {
-      if (e.persisted) {
-        sessionStorage.removeItem("wrongScan");
-      }
-    };
-    
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    window.addEventListener("pageshow", handlePageShow);
-    return () => {
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-      window.removeEventListener("pageshow", handlePageShow);
-    };
-  }, [stage]);
 
   useEffect(() => {
     if (stage !== "waiting" && stage !== "scanned") return;
@@ -352,7 +321,7 @@ function LoginScreen({ stage, qrImage, expiresAt, message, onRetry }: LoginScree
         </Button>
       </div>
     );
-  } else if (stage === "error") {
+  } else {
     content = (
       <div className="flex flex-col items-center gap-4">
         <Alert variant="destructive" className="max-w-sm">
