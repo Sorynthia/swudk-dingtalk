@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import type { CheckInStatus, LoginStage, SessionPayload, StudentProfile } from "@/lib/types";
+import type { CheckInLocation, CheckInStatus, LoginStage, SessionPayload, StudentProfile } from "@/lib/types";
 
 export const SESSION_COOKIE = "swu_portal_session";
 export const LOGIN_TTL_MS = 2 * 60 * 1000;
@@ -33,6 +33,8 @@ export interface LoginSession {
   cookies: LoginCookieStore;
   token?: string;
   profile?: StudentProfile;
+  location?: CheckInLocation;
+  locatePromise?: Promise<CheckInLocation>;
   pollPromise?: Promise<SessionPayload>;
   pollFailureCount?: number;
   checkInPromise?: Promise<CheckInStatus>;

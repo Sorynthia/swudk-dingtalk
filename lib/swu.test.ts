@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { CheckInLocation } from "@/lib/types";
+
 import {
   getCheckInStatus,
   getStudentProfile,
+  locateCheckIn,
   submitCheckIn,
   SwuUnauthorizedError,
 } from "@/lib/swu";
+import { DEFAULT_CHECKIN_LATITUDE, DEFAULT_CHECKIN_LONGITUDE } from "@/lib/location";
 
 function jsonResponse(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -13,6 +17,18 @@ function jsonResponse(payload: unknown, status = 200) {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+/** 反推通过的坐标：提交签到只认这份结果。 */
+const TEST_LOCATION: CheckInLocation = {
+  latitude: 29.817001,
+  longitude: 106.420002,
+  isArea: true,
+  tip: "当前在签到范围内",
+  probes: 2,
+  adjusted: true,
+  radius: "500 米",
+  updatedAt: "2026-07-16T14:00:00.000Z",
+};
 
 const dormitoryPayload = {
   code: 200,
@@ -244,7 +260,7 @@ describe("校内资料和签到逻辑", () => {
       throw new Error(`未处理的测试 URL: ${url}`);
     }));
 
-    await expect(submitCheckIn("test-token")).resolves.toEqual({
+    await expect(submitCheckIn("test-token", TEST_LOCATION)).resolves.toEqual({
       state: "checked_in",
       message: "临时签到已完成",
     });
@@ -265,12 +281,13 @@ describe("校内资料和签到逻辑", () => {
   });
 
   it.each([
-    ["空白纬度", " ", 106.4, "住宿信息缺少纬度"],
-    ["越界纬度", 91, 106.4, "住宿信息中的纬度无效"],
-    ["越界经度", 29.8, 181, "住宿信息中的经度无效"],
-  ])("拒绝%s", async (_caseName, latitude, longitude, expectedMessage) => {
+    ["空白纬度", " ", 106.4],
+    ["越界纬度", 91, 106.4],
+    ["越界经度", 29.8, 181],
+  ])("登记坐标%s时忽略它，改用内置默认起点反推", async (_caseName, latitude, longitude) => {
+    let submitted: Record<string, unknown> | undefined;
     let transitionCalls = 0;
-    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input);
       if (url.includes("listSelfLeaveData")) {
         return jsonResponse({ code: 200, data: { records: [] } });
@@ -280,7 +297,14 @@ describe("校内资料和签到逻辑", () => {
         return jsonResponse({
           code: 200,
           data: {
-            records: [{ id: "task-1", formId: "form-1", qdzt: transitionCalls > 1 ? "已签到" : "未签到", qdsj: ["21:00", "23:30"] }],
+            records: [
+              {
+                id: "task-1",
+                formId: "form-1",
+                qdzt: transitionCalls > 1 ? "已签到" : "未签到",
+                qdsj: ["21:00", "23:30"],
+              },
+            ],
           },
         });
       }
@@ -299,13 +323,30 @@ describe("校内资料和签到逻辑", () => {
           },
         });
       }
+      // 反推用的 verify：默认起点就在范围内。
+      if (url.includes("cqlc/verify")) {
+        return jsonResponse({ code: 200, data: { isArea: true, tip: "当前在签到范围内" } });
+      }
       if (url.includes("form-instance/save")) {
+        submitted = JSON.parse(String(init?.body)) as Record<string, unknown>;
         return jsonResponse({ code: 200, message: "保存成功" });
       }
       throw new Error(`未处理的测试 URL: ${url}`);
     }));
 
-    await expect(submitCheckIn("test-token")).rejects.toThrow(expectedMessage);
+    const located = await locateCheckIn("test-token");
+    expect(located.isArea).toBe(true);
+    expect(located.latitude).toBe(DEFAULT_CHECKIN_LATITUDE);
+    expect(located.longitude).toBe(DEFAULT_CHECKIN_LONGITUDE);
+
+    await expect(submitCheckIn("test-token", located)).resolves.toEqual({
+      state: "checked_in",
+      message: "临时签到已完成",
+    });
+    expect(submitted?.qddz).toMatchObject({
+      latitude: DEFAULT_CHECKIN_LATITUDE,
+      longitude: DEFAULT_CHECKIN_LONGITUDE,
+    });
   });
 
   it("HTTP 200 的业务失败不会被报告为签到成功", async () => {
@@ -325,7 +366,7 @@ describe("校内资料和签到逻辑", () => {
       throw new Error(`未处理的测试 URL: ${url}`);
     }));
 
-    await expect(submitCheckIn("test-token")).rejects.toThrow("保存失败");
+    await expect(submitCheckIn("test-token", TEST_LOCATION)).rejects.toThrow("保存失败");
   });
 
   it("上游嵌套 data.success=false 时仍识别为提交失败", async () => {
@@ -343,7 +384,7 @@ describe("校内资料和签到逻辑", () => {
       throw new Error(`未处理的测试 URL: ${url}`);
     }));
 
-    await expect(submitCheckIn("test-token")).rejects.toThrow("保存失败");
+    await expect(submitCheckIn("test-token", TEST_LOCATION)).rejects.toThrow("保存失败");
   });
 
   it("提交接口提示已签到时查询状态并按已签到处理", async () => {
@@ -368,7 +409,7 @@ describe("校内资料和签到逻辑", () => {
       throw new Error(`未处理的测试 URL: ${url}`);
     }));
 
-    await expect(submitCheckIn("test-token")).resolves.toEqual({
+    await expect(submitCheckIn("test-token", TEST_LOCATION)).resolves.toEqual({
       state: "checked_in",
       message: "今日临时签到已完成",
     });
@@ -402,7 +443,7 @@ describe("校内资料和签到逻辑", () => {
       throw new Error(`未处理的测试 URL: ${url}`);
     }));
 
-    await expect(submitCheckIn("test-token")).rejects.toThrow("学生信息查询失败");
+    await expect(submitCheckIn("test-token", TEST_LOCATION)).rejects.toThrow("学生信息查询失败");
     expect(saveCalls).toBe(0);
   });
 });

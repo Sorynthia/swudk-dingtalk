@@ -1,6 +1,13 @@
 import "server-only";
 
-import type { ApiRecord, CheckInStatus, StudentProfile } from "@/lib/types";
+import {
+  DEFAULT_CHECKIN_LATITUDE,
+  DEFAULT_CHECKIN_LONGITUDE,
+  parseRadiusMeters,
+  solveCheckInCoordinates,
+  verifyCheckInLocation,
+} from "@/lib/location";
+import type { ApiRecord, CheckInLocation, CheckInStatus, StudentProfile } from "@/lib/types";
 
 const USER_URL = "https://of.swu.edu.cn/gateway/fighter-middle/api/auth/user?appType=fighter-portal";
 const DORMITORY_URL = "https://of.swu.edu.cn/gateway/fighter-baida/api/cqlc/getDormitory";
@@ -36,12 +43,6 @@ interface CheckInContext {
   task?: ApiRecord;
 }
 
-interface DormitoryColumn extends ApiRecord {
-  value?: unknown;
-  latitude?: unknown;
-  longitude?: unknown;
-}
-
 const SUCCESS_CODES = new Set(["0", "200", "20000", "00000", "success", "ok", "true"]);
 const RETRYABLE_HTTP_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 
@@ -65,6 +66,101 @@ function asRecord(value: unknown): ApiRecord | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as ApiRecord)
     : null;
+}
+
+function numericCoordinate(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/** 宿舍接口的 columnList；非数组时返回空列表。 */
+function dormitoryColumns(dormitory: ApiRecord | null): ApiRecord[] {
+  if (!dormitory || !Array.isArray(dormitory.columnList)) return [];
+  return dormitory.columnList.map(asRecord).filter((column) => column !== null);
+}
+
+const RADIUS_LIKE = /[米mM]$|公里|千米|km/i;
+
+interface ParsedDormitory {
+  address: string | null;
+  checkInRadius: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  radiusMeters: number | null;
+  /** verify 与提交共用的地图字段（netType / cityAdCode 等）。 */
+  mapProfile: ApiRecord;
+}
+
+/**
+ * 按 prop 解析 columnList。
+ *
+ * 列数和顺序都不固定：常见是 qsqddd 地址 + qdbj 半径两列，坐标列（qddz 或其他）有就带上。
+ * 早期实现按下标取（columns[1] 当地址、columns[2] 当半径），遇到两列结构会把半径当成
+ * 地址、半径变 null，这里统一改成按 prop 定位，只在没有 prop 标记时才按顺序兜底。
+ */
+function parseDormitoryColumns(columns: ApiRecord[]): ParsedDormitory {
+  const pick = (prop: string) => columns.find((column) => String(column.prop) === prop);
+
+  const addressFromProp = pullText(pick("qsqddd")?.value);
+  const addressFallback = columns
+    .map((column) => pullText(column.value))
+    .find((value) => value !== null && !RADIUS_LIKE.test(value));
+  const address = addressFromProp ?? addressFallback ?? null;
+
+  const radiusFromProp = pullText(pick("qdbj")?.value);
+  // 没有 qdbj 标记时按抓包顺序兜底：剩下那列就是半径（可能是 "500" 这种纯数字）。
+  const radiusCandidates = columns
+    .map((column) => pullText(column.value))
+    .filter((value) => value !== null && value !== address);
+  const checkInRadius =
+    radiusFromProp ?? (radiusCandidates.length > 0 ? radiusCandidates[radiusCandidates.length - 1] : null);
+
+  const locationColumn = columns.find(
+    (column) =>
+      numericCoordinate(column.latitude) !== null && numericCoordinate(column.longitude) !== null,
+  );
+  const latitude = locationColumn ? numericCoordinate(locationColumn.latitude) : null;
+  const longitude = locationColumn ? numericCoordinate(locationColumn.longitude) : null;
+
+  const mapProfile: ApiRecord = {};
+  if (locationColumn) {
+    for (const key of [
+      "netType",
+      "operatorType",
+      "imei",
+      "provider",
+      "isFromMock",
+      "isGpsEnabled",
+      "isWifiEnabled",
+      "isMobileEnabled",
+      "isOffset",
+      "cityAdCode",
+      "districtAdCode",
+    ]) {
+      if (locationColumn[key] !== undefined && locationColumn[key] !== null) {
+        mapProfile[key] = locationColumn[key];
+      }
+    }
+  }
+
+  return {
+    address,
+    checkInRadius,
+    latitude,
+    longitude,
+    radiusMeters: parseRadiusMeters(checkInRadius),
+    mapProfile,
+  };
+}
+
+function pullText(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return null;
 }
 
 async function fetchJson<T>(
@@ -277,13 +373,6 @@ async function getTodayCheckInContext(token: string): Promise<CheckInContext> {
   return { status: { state: "available", message: "当前可以进行临时签到" }, task };
 }
 
-function readDormitoryColumns(dormitory: ApiRecord | null): DormitoryColumn[] {
-  if (!dormitory || !Array.isArray(dormitory.columnList)) {
-    throw new Error("住宿信息缺少签到所需字段");
-  }
-  return dormitory.columnList.map(asRecord).filter((column) => column !== null);
-}
-
 function requireString(value: unknown, message: string) {
   if (typeof value !== "string" || !value.trim()) throw new Error(message);
   return value.trim();
@@ -303,26 +392,6 @@ function optionalStringOrNumber(value: unknown, fallback: string | number) {
 
 function optionalBoolean(value: unknown, fallback: boolean) {
   return typeof value === "boolean" ? value : fallback;
-}
-
-function requireCoordinate(
-  value: unknown,
-  missingMessage: string,
-  invalidMessage: string,
-  minimum: number,
-  maximum: number,
-) {
-  if (
-    (typeof value !== "number" && typeof value !== "string") ||
-    (typeof value === "string" && !value.trim())
-  ) {
-    throw new Error(missingMessage);
-  }
-  const coordinate = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(coordinate) || coordinate < minimum || coordinate > maximum) {
-    throw new Error(invalidMessage);
-  }
-  return coordinate;
 }
 
 function isAlreadyCheckedInError(error: unknown) {
@@ -358,33 +427,15 @@ export async function getStudentProfile(token: string): Promise<StudentProfile> 
     throw new Error("校内服务未返回学号");
   }
 
-  const columns = dormitory && Array.isArray(dormitory.columnList)
-    ? dormitory.columnList.map(asRecord).filter((column) => column !== null)
-    : [];
-  const address = columns[1]?.value;
-  const checkInRadius = columns[2]?.value;
-  const latitude = typeof columns[0]?.latitude === "number"
-    ? Number.isFinite(columns[0].latitude) ? columns[0].latitude : null
-    : typeof columns[0]?.latitude === "string" && columns[0].latitude.trim()
-      ? Number.isFinite(Number(columns[0].latitude)) ? Number(columns[0].latitude) : null
-      : null;
-  const longitude = typeof columns[0]?.longitude === "number"
-    ? Number.isFinite(columns[0].longitude) ? columns[0].longitude : null
-    : typeof columns[0]?.longitude === "string" && columns[0].longitude.trim()
-      ? Number.isFinite(Number(columns[0].longitude)) ? Number(columns[0].longitude) : null
-      : null;
-
+  const parsed = parseDormitoryColumns(dormitoryColumns(dormitory));
   return {
     studentId,
     dormitory: dormitory
       ? {
-        address: typeof address === "string" && address.trim() ? address.trim() : null,
-        checkInRadius:
-          typeof checkInRadius === "string" || typeof checkInRadius === "number"
-            ? String(checkInRadius)
-            : null,
-        latitude,
-        longitude,
+        address: parsed.address,
+        checkInRadius: parsed.checkInRadius,
+        latitude: parsed.latitude,
+        longitude: parsed.longitude,
       }
       : null,
     updatedAt: new Date().toISOString(),
@@ -395,9 +446,61 @@ export async function getCheckInStatus(token: string) {
   return (await getTodayCheckInContext(token)).status;
 }
 
-export async function submitCheckIn(token: string): Promise<CheckInStatus> {
+/**
+ * 反推签到坐标：从宿舍接口给的坐标（没有就用内置默认起点）开始调 verify，直到落进签到范围。
+ * 前端必须拿到 isArea 为真的坐标才允许点签到。
+ */
+export async function locateCheckIn(token: string): Promise<CheckInLocation> {
+  const dormitory = await getDormitory(token);
+  const parsed = parseDormitoryColumns(dormitoryColumns(dormitory));
+  const address = requireString(parsed.address, "住宿信息缺少签到地址");
+  if (parsed.radiusMeters === null) throw new Error("住宿信息缺少有效签到半径");
+
+  // 登记坐标合法才拿来当反推起点，否则直接用内置默认起点。
+  const usableStart =
+    parsed.latitude !== null &&
+    parsed.longitude !== null &&
+    Math.abs(parsed.latitude) <= 90 &&
+    Math.abs(parsed.longitude) <= 180;
+  const start: [number, number] = usableStart
+    ? [parsed.latitude as number, parsed.longitude as number]
+    : [DEFAULT_CHECKIN_LATITUDE, DEFAULT_CHECKIN_LONGITUDE];
+
+  const verify = (latitude: number, longitude: number) =>
+    verifyCheckInLocation(token, address, {
+      ...parsed.mapProfile,
+      latitude,
+      longitude,
+    });
+
+  const solved = await solveCheckInCoordinates(verify, start[0], start[1], parsed.radiusMeters, {
+    fallbackOrigin: [DEFAULT_CHECKIN_LATITUDE, DEFAULT_CHECKIN_LONGITUDE],
+  });
+
+  return {
+    latitude: solved.latitude,
+    longitude: solved.longitude,
+    isArea: solved.isArea,
+    tip: solved.tip,
+    probes: solved.probes,
+    adjusted: solved.adjusted,
+    radius: parsed.checkInRadius,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function submitCheckIn(
+  token: string,
+  location?: CheckInLocation,
+): Promise<CheckInStatus> {
   const context = await getTodayCheckInContext(token);
   if (context.status.state !== "available" || !context.task) return context.status;
+  if (!location) {
+    return { state: "unavailable", message: "请先反推签到坐标，确认在签到范围内后再签到" };
+  }
+  if (!location.isArea) {
+    return { state: "unavailable", message: `签到坐标未落在范围内：${location.tip}` };
+  }
 
   const formId = requireString(context.task.formId, "签到任务缺少 formId");
   const taskId = requireString(context.task.id, "签到任务缺少 id");
@@ -409,26 +512,9 @@ export async function submitCheckIn(token: string): Promise<CheckInStatus> {
   ]);
   assertBusinessSuccess(userPayload, "学生信息查询");
   const studentId = requireString(userPayload.data?.subject?.username, "校内服务未返回学号");
-  const columns = readDormitoryColumns(dormitory);
-  if (columns.length < 3) throw new Error("住宿信息不完整，无法执行签到");
-
-  const latitude = requireCoordinate(
-    columns[0].latitude,
-    "住宿信息缺少纬度",
-    "住宿信息中的纬度无效",
-    -90,
-    90,
-  );
-  const longitude = requireCoordinate(
-    columns[0].longitude,
-    "住宿信息缺少经度",
-    "住宿信息中的经度无效",
-    -180,
-    180,
-  );
-  const address = requireString(columns[1].value, "住宿信息缺少签到地址");
-  const checkInRadius = requireStringOrNumber(columns[2].value, "住宿信息缺少签到半径");
-  const locationColumn = columns[0];
+  const parsed = parseDormitoryColumns(dormitoryColumns(dormitory));
+  const address = requireString(parsed.address, "住宿信息缺少签到地址");
+  const checkInRadius = requireStringOrNumber(parsed.checkInRadius, "住宿信息缺少签到半径");
   const saveUrl = new URL(CHECK_IN_URL);
   saveUrl.searchParams.set("formId", formId);
   saveUrl.searchParams.set("isSubmitProcess", "false");
@@ -446,23 +532,24 @@ export async function submitCheckIn(token: string): Promise<CheckInStatus> {
         qsqddd: address,
         qdbj: checkInRadius,
         qddz: {
-          latitude,
-          longitude,
+          // 用反推并通过 verify 的坐标，而不是登记坐标。
+          latitude: location.latitude,
+          longitude: location.longitude,
           address,
-          netType: optionalStringOrNumber(locationColumn.netType, "wifi"),
-          operatorType: optionalStringOrNumber(locationColumn.operatorType, "unknown"),
-          imei: optionalStringOrNumber(locationColumn.imei, "imei"),
+          netType: optionalStringOrNumber(parsed.mapProfile.netType, "wifi"),
+          operatorType: optionalStringOrNumber(parsed.mapProfile.operatorType, "unknown"),
+          imei: optionalStringOrNumber(parsed.mapProfile.imei, "imei"),
           time: Date.now(),
-          provider: optionalStringOrNumber(locationColumn.provider, "lbs"),
-          isFromMock: optionalBoolean(locationColumn.isFromMock, false),
-          isGpsEnabled: optionalBoolean(locationColumn.isGpsEnabled, true),
-          isWifiEnabled: optionalBoolean(locationColumn.isWifiEnabled, true),
-          isMobileEnabled: optionalBoolean(locationColumn.isMobileEnabled, false),
-          isOffset: optionalBoolean(locationColumn.isOffset, true),
-          cityAdCode: optionalStringOrNumber(locationColumn.cityAdCode, "023"),
-          districtAdCode: optionalStringOrNumber(locationColumn.districtAdCode, "500109"),
-          isArea: optionalBoolean(locationColumn.isArea, true),
-          tip: optionalStringOrNumber(locationColumn.tip, "当前在签到范围内"),
+          provider: optionalStringOrNumber(parsed.mapProfile.provider, "lbs"),
+          isFromMock: optionalBoolean(parsed.mapProfile.isFromMock, false),
+          isGpsEnabled: optionalBoolean(parsed.mapProfile.isGpsEnabled, true),
+          isWifiEnabled: optionalBoolean(parsed.mapProfile.isWifiEnabled, true),
+          isMobileEnabled: optionalBoolean(parsed.mapProfile.isMobileEnabled, false),
+          isOffset: optionalBoolean(parsed.mapProfile.isOffset, true),
+          cityAdCode: optionalStringOrNumber(parsed.mapProfile.cityAdCode, "023"),
+          districtAdCode: optionalStringOrNumber(parsed.mapProfile.districtAdCode, "500109"),
+          isArea: true,
+          tip: location.tip || "当前在签到范围内",
         },
       }),
     });

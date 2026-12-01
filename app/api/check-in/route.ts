@@ -26,7 +26,8 @@ export async function GET(request: Request) {
   if (!session?.token) return NextResponse.json({ message: "请重新登录" }, { status: 401 });
 
   try {
-    return NextResponse.json({ status: await getCheckInStatus(session.token) });
+    const status = await getCheckInStatus(session.token);
+    return NextResponse.json({ status, location: session.location });
   } catch (error) {
     if (isSwuUnauthorizedError(error)) {
       await invalidateSession(request, session.id);
@@ -44,7 +45,8 @@ export async function POST(request: Request) {
 
   try {
     if (!session.checkInPromise) {
-      session.checkInPromise = submitCheckIn(session.token).finally(() => {
+      // 只认会话里已反推并通过 verify 的坐标，没反推就不提交。
+      session.checkInPromise = submitCheckIn(session.token, session.location).finally(() => {
         session.checkInPromise = undefined;
       });
     }
