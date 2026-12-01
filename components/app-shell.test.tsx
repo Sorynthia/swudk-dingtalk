@@ -195,7 +195,8 @@ describe("客户端会话切换", () => {
 
     const withoutLocation = renderAppShell({ stage: "authenticated", profile }, status) as ReactElement;
     const htmlWithout = renderToStaticMarkup(withoutLocation);
-    expect(htmlWithout).toContain("尚未反推签到坐标");
+    expect(htmlWithout).toContain("待反推");
+    expect(htmlWithout).toContain("反推坐标");
     expect(htmlWithout).toContain("请先反推签到坐标");
 
     hookState.stateCursor = 0;
@@ -205,8 +206,11 @@ describe("客户端会话切换", () => {
       status,
     ) as ReactElement;
     const htmlWith = renderToStaticMarkup(withLocation);
-    expect(htmlWith).toContain("已反推到签到坐标");
+    expect(htmlWith).not.toContain("待反推");
     expect(htmlWith).toContain("29.817001, 106.420002");
+    expect(htmlWith).toContain("当前在签到范围内");
+    expect(htmlWith).toContain("探测 2 次");
+    expect(htmlWith).toContain("重新反推");
     expect(htmlWith).toContain("执行临时签到");
     expect(htmlWith).not.toContain("请先反推签到坐标");
   });

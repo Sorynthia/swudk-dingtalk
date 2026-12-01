@@ -54,24 +54,35 @@ interface DormitoryField {
   icon: typeof House;
 }
 
-function getDormitoryFields(dormitory: DormitoryProfile | null): DormitoryField[] {
-  if (!dormitory) {
-    return [{ label: "住宿信息", value: "暂无信息", icon: House }];
-  }
-
+function getDormitoryFields(
+  dormitory: DormitoryProfile | null,
+  location?: CheckInLocation,
+): DormitoryField[] {
   const fields: DormitoryField[] = [];
 
-  if (dormitory.checkInRadius) {
+  if (dormitory?.checkInRadius) {
     fields.push({ label: "签到半径", value: dormitory.checkInRadius, icon: ScanLine });
   }
-  if (typeof dormitory.latitude === "number" && typeof dormitory.longitude === "number") {
+  if (dormitory && typeof dormitory.latitude === "number" && typeof dormitory.longitude === "number") {
     fields.push({
       label: "登记坐标",
       value: `${dormitory.latitude.toFixed(6)}, ${dormitory.longitude.toFixed(6)}`,
       icon: MapPin,
     });
   }
-  return fields.length > 0 ? fields : [{ label: "住宿信息", value: formatDormitory(dormitory), icon: House }];
+  // 签到坐标是反推结果，反推成功后替换掉"待反推"占位。
+  fields.push({
+    label: "签到坐标",
+    value: location
+      ? `${location.latitude.toFixed(6)}, ${location.longitude.toFixed(6)}`
+      : "待反推",
+    icon: LocateFixed,
+  });
+
+  if (fields.length === 1 && !dormitory) {
+    return [{ label: "住宿信息", value: "暂无信息", icon: House }];
+  }
+  return fields;
 }
 
 function formatUpdatedTime(value: string | undefined) {
@@ -404,7 +415,10 @@ function Dashboard({
   const [logoutError, setLogoutError] = useState<string>();
   const [loggingOut, setLoggingOut] = useState(false);
   const dormitory = formatDormitory(profile.dormitory);
-  const dormitoryFields = useMemo(() => getDormitoryFields(profile.dormitory), [profile.dormitory]);
+  const dormitoryFields = useMemo(
+    () => getDormitoryFields(profile.dormitory, location),
+    [profile.dormitory, location],
+  );
   const updatedAt = useMemo(() => formatUpdatedTime(profile.updatedAt), [profile.updatedAt]);
 
   const applyLocation = useCallback(
@@ -640,53 +654,6 @@ function Dashboard({
               ) : null}
             </div>
 
-            <div className="mt-5 rounded-lg border bg-secondary/40 p-4">
-              <div className="flex items-start gap-3">
-                <span className="grid size-9 shrink-0 place-items-center rounded-md bg-background text-primary">
-                  <LocateFixed className="size-5" />
-                </span>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium">
-                    {located
-                      ? "已反推到签到坐标"
-                      : location
-                        ? "坐标未落在签到范围内"
-                        : "尚未反推签到坐标"}
-                  </p>
-                  {location ? (
-                    <p className="mt-1 break-words text-xs text-muted-foreground">
-                      {location.latitude.toFixed(6)}, {location.longitude.toFixed(6)}
-                      {" · "}
-                      {location.tip}
-                      {" · "}
-                      探测 {location.probes} 次
-                    </p>
-                  ) : (
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      签到前需要先反推经纬度，确认落在签到范围内才可提交。
-                    </p>
-                  )}
-                </div>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="mt-3 w-full sm:w-auto"
-                onClick={locateTemporaryCheckIn}
-                disabled={locating || submitting}
-              >
-                {locating ? <LoaderCircle className="animate-spin" /> : <LocateFixed />}
-                {locating ? "正在反推坐标…" : located ? "重新反推坐标" : "反推签到坐标"}
-              </Button>
-            </div>
-
-            {locateError && (
-              <Alert variant="destructive" className="mt-4">
-                <AlertTitle>反推失败</AlertTitle>
-                <AlertDescription>{locateError}</AlertDescription>
-              </Alert>
-            )}
-
             {checkInError && (
               <Alert variant="destructive" className="mt-5">
                 <AlertTitle>操作失败</AlertTitle>
@@ -725,6 +692,31 @@ function Dashboard({
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className="mt-5 border-t pt-5">
+              <p className="text-xs leading-5 text-muted-foreground">
+                {location
+                  ? `${location.tip} · 探测 ${location.probes} 次`
+                  : "签到前先反推坐标，确认落在签到范围内"}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3 w-full sm:w-auto"
+                onClick={locateTemporaryCheckIn}
+                disabled={locating || submitting}
+              >
+                {locating ? <LoaderCircle className="animate-spin" /> : <LocateFixed />}
+                {locating ? "反推中…" : located ? "重新反推" : "反推坐标"}
+              </Button>
+
+              {locateError && (
+                <Alert variant="destructive" className="mt-3">
+                  <AlertTitle>反推失败</AlertTitle>
+                  <AlertDescription>{locateError}</AlertDescription>
+                </Alert>
+              )}
             </div>
           </div>
         </section>
