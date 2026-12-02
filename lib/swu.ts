@@ -263,7 +263,7 @@ function formatChinaDate(now = new Date()) {
     .replaceAll("/", "-");
 }
 
-function normalizeCheckInWindow(value: unknown): [string, string] | undefined {
+function normalizeCheckInWindow(value: unknown): [string, string] {
   if (
     Array.isArray(value) &&
     value.length === 2 &&
@@ -273,7 +273,7 @@ function normalizeCheckInWindow(value: unknown): [string, string] | undefined {
     const parts = value.match(/([01]\d|2[0-3]):[0-5]\d/g);
     if (parts?.length === 2) return [parts[0], parts[1]];
   }
-  return undefined;
+  return ["21:00", "23:30"];
 }
 
 function isWithinChinaTimeWindow(window: [string, string], now = new Date()) {
@@ -360,12 +360,6 @@ async function getTodayCheckInContext(token: string): Promise<CheckInContext> {
     };
   }
   const checkInWindow = normalizeCheckInWindow(task.qdsj);
-  if (!checkInWindow) {
-    return {
-      status: { state: "unavailable", message: "签到任务缺少有效的开放时间，不可提交" },
-      task,
-    };
-  }
   if (!isWithinChinaTimeWindow(checkInWindow)) {
     return {
       status: {
@@ -510,7 +504,6 @@ export async function submitCheckIn(
   const formId = requireString(context.task.formId, "签到任务缺少 formId");
   const taskId = requireString(context.task.id, "签到任务缺少 id");
   const checkInWindow = normalizeCheckInWindow(context.task.qdsj);
-  if (!checkInWindow) throw new Error("签到任务缺少有效的开放时间");
   const [userPayload, dormitory] = await Promise.all([
     fetchJson<UserResponse>(USER_URL, token, undefined, { retry: true }),
     getDormitory(token),
