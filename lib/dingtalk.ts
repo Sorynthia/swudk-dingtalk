@@ -457,9 +457,13 @@ async function performPoll(session: LoginSession): Promise<SessionPayload> {
       session.message = "二维码已过期";
       clearPendingLoginData(session);
     } else if (statusCode === "11021") {
-      session.stage = "error";
-      session.message = payload.message || payload.msg || "钉钉扫码登录失败，请重新生成二维码";
-      clearPendingLoginData(session);
+      // 钉钉在扫码确认过程中可能暂时返回 11021；保留会话继续轮询，直到登录成功或二维码过期。
+      if (session.stage === "scanned") {
+        session.message = "已扫码，请在钉钉中确认";
+      } else {
+        session.stage = "waiting";
+        session.message = "等待扫码";
+      }
     } else {
       session.stage = "waiting";
       session.message = "等待扫码";
