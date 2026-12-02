@@ -362,8 +362,8 @@ export async function startDingTalkLogin() {
       redirect_uri: CALLBACK_URL,
     });
   const qrImage = await QRCode.toDataURL(qrContent, {
-    width: 320,
-    margin: 2,
+    width: 448,
+    margin: 4,
     errorCorrectionLevel: "M",
     color: { dark: "#272421", light: "#ffffff" },
   });
@@ -455,6 +455,10 @@ async function performPoll(session: LoginSession): Promise<SessionPayload> {
     } else if (statusCode === "11019") {
       session.stage = "expired";
       session.message = "二维码已过期";
+      clearPendingLoginData(session);
+    } else if (statusCode === "11021") {
+      session.stage = "error";
+      session.message = payload.message || payload.msg || "钉钉扫码登录失败，请重新生成二维码";
       clearPendingLoginData(session);
     } else {
       session.stage = "waiting";

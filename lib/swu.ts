@@ -329,15 +329,20 @@ async function hasActiveApprovedLeave(token: string, now: Date) {
 
 async function getTodayCheckInContext(token: string): Promise<CheckInContext> {
   const now = new Date();
-  if (await hasActiveApprovedLeave(token, now)) {
+  const [leaveResult, transitionResult] = await Promise.allSettled([
+    hasActiveApprovedLeave(token, now),
+    fetchJson<DataResponse>(TRANSITION_URL, token, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+      body: new URLSearchParams({ pageNum: "1", pageSize: "1" }),
+    }, { retry: true }),
+  ]);
+  if (leaveResult.status === "rejected") throw leaveResult.reason;
+  if (leaveResult.value) {
     return { status: { state: "on_leave", message: "当前处于已批准的请假时段，无需签到" } };
   }
-
-  const transitionPayload = await fetchJson<DataResponse>(TRANSITION_URL, token, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
-    body: new URLSearchParams({ pageNum: "1", pageSize: "1" }),
-  }, { retry: true });
+  if (transitionResult.status === "rejected") throw transitionResult.reason;
+  const transitionPayload = transitionResult.value;
   assertBusinessSuccess(transitionPayload, "签到状态查询");
   const task = recordsFrom(transitionPayload)[0];
   if (!task) {

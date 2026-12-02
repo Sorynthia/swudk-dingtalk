@@ -1,14 +1,8 @@
 import { cookies } from "next/headers";
 
 import AppShell from "@/components/app-shell";
-import {
-  deleteLoginSession,
-  getLoginSession,
-  type LoginSession,
-  SESSION_COOKIE,
-} from "@/lib/session-store";
-import { getCheckInStatus, isSwuUnauthorizedError } from "@/lib/swu";
-import type { CheckInStatus, SessionPayload } from "@/lib/types";
+import { getLoginSession, type LoginSession, SESSION_COOKIE } from "@/lib/session-store";
+import type { SessionPayload } from "@/lib/types";
 import { isServiceEnabled } from "@/lib/service-status";
 
 export const dynamic = "force-dynamic";
@@ -33,29 +27,12 @@ export default async function HomePage() {
 
   const cookieStore = await cookies();
   const session = getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
-  let initialPayload = getInitialPayload(session);
-  let initialCheckInStatus: CheckInStatus | undefined;
-  let initialCheckInError: string | undefined;
-
-  if (session?.stage === "authenticated" && session.token) {
-    try {
-      initialCheckInStatus = await getCheckInStatus(session.token);
-    } catch (error) {
-      if (isSwuUnauthorizedError(error)) {
-        deleteLoginSession(session.id);
-        initialPayload = getInitialPayload(undefined);
-      } else {
-        initialCheckInError = error instanceof Error ? error.message : "签到状态查询失败";
-      }
-    }
-  }
+  const initialPayload = getInitialPayload(session);
 
   return (
     <AppShell
       serviceEnabled
       initialPayload={initialPayload}
-      initialCheckInStatus={initialCheckInStatus}
-      initialCheckInError={initialCheckInError}
     />
   );
 }

@@ -275,20 +275,21 @@ function LoginScreen({ stage, qrImage, expiresAt, message, onRetry }: LoginScree
   } else if (stage === "waiting" && qrImage) {
     content = (
       <div className="flex flex-col items-center gap-4">
-        <div className="relative isolate overflow-hidden rounded-xl border bg-white select-none">
-          <Image 
-            src={qrImage} 
-            alt="登录二维码" 
-            width={220} 
-            height={220} 
-            priority 
-            unoptimized 
+        <div className="relative isolate rounded-xl border bg-white select-none">
+          <Image
+            src={qrImage}
+            alt="登录二维码"
+            width={280}
+            height={280}
+            priority
+            unoptimized
             className="pointer-events-none"
           />
-          <span className="absolute inset-x-0 bottom-0 flex h-8 items-center justify-center bg-gradient-to-t from-black/60 to-transparent text-xs font-medium text-white">
-            {formatRemainingTime(secondsRemaining)}
-          </span>
         </div>
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Clock3 className="size-3.5" aria-hidden="true" />
+          二维码有效期 {formatRemainingTime(secondsRemaining)}
+        </p>
         <p className="flex items-center gap-2 text-sm text-muted-foreground">
           <Smartphone className="size-4" aria-hidden="true" />
           打开钉钉扫描二维码登录
@@ -783,6 +784,7 @@ function EnabledAppShell({
     let polling = false;
     let pollController: AbortController | undefined;
     let resumePending = false;
+    let pollFailures = 0;
 
     const schedulePoll = (delay: number) => {
       if (cancelled || document.hidden || polling || timer !== undefined) return;
@@ -801,15 +803,17 @@ function EnabledAppShell({
           signal: pollController.signal,
         });
         const payload = await readPayload(response);
+        pollFailures = 0;
         if (!cancelled) applyPayload(payload);
       } catch (error) {
         if (!cancelled && !(error instanceof DOMException && error.name === "AbortError")) {
+          pollFailures = Math.min(pollFailures + 1, 4);
           setMessage("连接暂时中断，正在等待恢复");
         }
       } finally {
         pollController = undefined;
         polling = false;
-        const nextDelay = resumePending ? 0 : 2000;
+        const nextDelay = resumePending ? 0 : Math.min(2000 * 2 ** pollFailures, 10_000);
         resumePending = false;
         schedulePoll(nextDelay);
       }
@@ -825,6 +829,7 @@ function EnabledAppShell({
 
     const resumePolling = () => {
       if (document.hidden) return;
+      pollFailures = 0;
       if (polling) {
         resumePending = true;
         return;

@@ -8,7 +8,7 @@ import {
   getLoginSession,
   SESSION_COOKIE,
 } from "@/lib/session-store";
-import { acquireQrGenerationLease } from "@/lib/qr-rate-limit";
+import { acquireQueuedQrGenerationLease } from "@/lib/qr-rate-limit";
 import { serviceUnavailableResponse } from "@/lib/service-http";
 import { isServiceEnabled } from "@/lib/service-status";
 
@@ -29,15 +29,22 @@ export async function POST(request: Request) {
         expiresAt: previousSession.expiresAt,
       });
     }
-    const lease = acquireQrGenerationLease(request, previousSession?.id);
+    const lease = acquireQueuedQrGenerationLease(request, previousSession?.id);
     if (!lease) {
       return NextResponse.json(
-        { stage: "error", message: "二维码生成请求过于频繁，请稍后再试" },
-        { status: 429, headers: { "Retry-After": "120" } },
+        { stage: "error", message: "扫码请求较多，请稍后重试" },
+        { status: 429, headers: { "Retry-After": "10" } },
       );
     }
 
     try {
+      const ready = await lease.ready;
+      if (!ready) {
+        return NextResponse.json(
+          { stage: "error", message: "扫码请求较多，请稍后重试" },
+          { status: 429, headers: { "Retry-After": "10" } },
+        );
+      }
       const session = await startDingTalkLogin();
       deleteLoginSession(previousSessionId);
       cookieStore.set(SESSION_COOKIE, session.id, getSessionCookieOptions(request));
