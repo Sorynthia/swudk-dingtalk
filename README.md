@@ -72,9 +72,9 @@ pnpm start
 
 ## 单机部署
 
-在项目根目录使用 Node.js 24 和项目指定的 pnpm。将 `.env.example` 复制为 `.env`，按需要设置 `PORT`。安装依赖并构建后，运行 `npm start` 或 `pnpm start`。
+在项目根目录使用 Node.js 24 和项目指定的 pnpm。将 `.env.example` 复制为 `.env`，生成至少 32 个字符的随机 `SESSION_SECRET`，再按需要设置 `PORT`。生产部署无需其他服务或数据库。安装依赖并构建后，运行 `npm start` 或 `pnpm start`。
 
-每个站点使用一个常驻进程。重启后用户需重新扫码。服务器面板设置、反向代理和端口排查见[部署指南](./DEPLOYMENT.md)。
+每个站点使用一个常驻进程。重启后用户需重新扫码。Vercel 单项目部署、密钥设置和自托管说明见[部署指南](./DEPLOYMENT.md)。
 
 ## 注意事项
 

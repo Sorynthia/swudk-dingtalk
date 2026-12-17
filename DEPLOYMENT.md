@@ -1,6 +1,44 @@
-# 单机部署
+# Vercel 与自托管部署
 
-使用 Node.js 24 和 `package.json` 指定的 pnpm 版本，在项目根目录安装、构建并启动服务。
+## Vercel 单项目部署
+
+前端页面和所有 API Routes 都由本项目的 Next.js 应用提供。在 Vercel 导入此仓库时，将 Root Directory 保持为项目根目录 `.`，框架选择 Next.js。仓库内的 `vercel.json` 已固定 Node.js 24、pnpm 11.18.0、冻结锁文件安装和生产构建命令。
+
+在 Vercel 项目设置中配置环境变量：
+
+| 变量 | 必需 | 说明 |
+| --- | --- | --- |
+| `SESSION_SECRET` | 是 | 至少 32 个字符的随机密钥，用于加密 Cookie 中的登录会话。请为每个环境单独生成，不要提交到 Git。 |
+| `SERVICE_ENABLED` | 否 | 设为 `false` 可关闭业务功能，默认开启。 |
+
+生成密钥的命令：
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+设置密钥后重新部署。部署完成后访问 `/api/health`，应得到 HTTP 200 和 `sessionConfigured: true`。环境变量缺失、过短或解密失败时会安全地显示未登录。修改密钥会让已有会话失效，需要重新扫码。
+
+前端、API 和页面由一个 Next.js 项目提供，无需另行设置跨源 URL。HTTPS 下会话 Cookie 自动设置 Secure、HttpOnly、SameSite=Lax，并且 API 响应会关闭缓存。学生 token 和钉钉登录 Cookie 只存放在带服务端加密认证的会话中。
+
+二维码、会话与已反推坐标以 Cookie 携带，因此无需数据库、文件系统或常驻 Node 进程。二维码短码保存在 Cookie 中，图片在需要时重建。已登录会话最长 7 天，反推坐标有效 6 小时。实例切换不会丢失会话。
+
+`/api/health` 检查应用的会话配置，不会调用钉钉或学校接口。
+
+## 架构与运行边界
+
+- `app/page.tsx` 服务端读取加密 Cookie，并由同一 Next.js 应用渲染页面。
+- `app/api` 负责登录、轮询、资料、坐标验证和签到。上游请求都在 Node.js 服务端执行。
+- `lib/session-store.ts` 使用 AES-256-GCM 加密和压缩会话，限制 Cookie 分片和数据大小。
+- `lib/authenticated-route.ts` 统一处理 API 来源校验、身份验证、认证失效和错误响应。
+- `lib/swu.ts` 与 `lib/dingtalk.ts` 封装校园及钉钉接口。位置反推最多 24 次，每次上游请求超时为 10 秒。
+- 同一函数实例中的短时重复轮询、反推或签到请求会合并，减少重复上游请求。
+
+无服务器实例不共享进程内存。限流桶和并发请求合并无法提供跨实例的全局限流或事务锁。若运行规模需要强一致限流或单次执行，需要引入共享存储，并提供原子更新和过期清理。
+
+## 自托管
+
+使用 Node.js 24 和仓库指定的 pnpm：
 
 ```sh
 pnpm install --frozen-lockfile
@@ -8,37 +46,4 @@ pnpm build
 npm start
 ```
 
-## 端口和环境变量
-
-将 `.env.example` 复制为 `.env`。已有文件时直接编辑。例如服务器的 3000 已被占用，可选择其他空闲端口。
-
-```dotenv
-PORT=3001
-SERVICE_ENABLED=true
-```
-
-`npm start`、`pnpm start` 和 `pnpm dev` 都会在监听端口前读取 `.env`。系统或面板显式设置的环境变量优先。省略 `PORT` 时默认使用 3000。改完后重启进程，并同步调整代理目标端口。
-
-设置 `SERVICE_ENABLED=false` 并重启可进入维护模式。首页会显示维护页，健康检查仍可用。
-
-## 服务器面板
-
-| 设置 | 值 |
-| --- | --- |
-| 工作目录 | 含 `package.json` 的目录 |
-| 安装命令 | `pnpm install --frozen-lockfile`，构建时需要开发依赖 |
-| 构建命令 | `pnpm build` |
-| 启动命令 | `npm start` |
-| 进程管理 | 单进程，开启故障重启 |
-| 健康检查 | `GET /api/health` |
-
-将 HTTPS 域名反向代理到监听端口，保留原始 Host 和请求协议。使用同机代理时，可用 `npm start -- --hostname 127.0.0.1` 仅监听回环地址。首页和 `/api/` 的响应包含用户会话信息，应关闭代理缓存。
-
-## 验收与更新
-
-1. 以 3001 为例，访问 `http://127.0.0.1:3001/api/health`，确认 HTTP 200 且 `status` 为 `ok`。
-2. 用无痕窗口扫码并在手机确认，刷新后应仍显示同一用户。退出后刷新应返回登录页。
-3. 服务端在进程内保存会话。二维码有效期 2 分钟，已登录会话最长 7 天。进程重启后需要重新扫码。
-4. 更新时在新发布目录安装依赖并构建，成功后切换面板的工作目录并重启。保留上一版发布目录便于回滚。
-
-遇到 `EADDRINUSE` 时，先确认面板是否已启动同一个服务。Linux 用 `ss -ltnp` 查看监听进程，Windows 用 `Get-NetTCPConnection -State Listen -LocalPort 3000`。如果其他服务需要该端口，修改本项目的 `PORT`。
+复制 `.env.example` 为 `.env`，生成并配置 `SESSION_SECRET`。默认端口为 3000，也可设置 `PORT`。生产环境使用 HTTPS 反向代理，并把 `/api/health` 设为健康检查地址。进程重启后可恢复加密会话，密钥更换会让现有会话失效。

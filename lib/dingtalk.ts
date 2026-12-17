@@ -322,6 +322,23 @@ async function readJson<T>(response: Response, context: string): Promise<T> {
   }
 }
 
+export function renderLoginQr(qrCode: string) {
+  const qrContent =
+    "https://oapi.dingtalk.com/connect/qrcommit?" +
+    new URLSearchParams({
+      showmenu: "false",
+      code: qrCode,
+      appid: APP_ID,
+      redirect_uri: CALLBACK_URL,
+    });
+  return QRCode.toDataURL(qrContent, {
+    width: 448,
+    margin: 4,
+    errorCorrectionLevel: "M",
+    color: { dark: "#272421", light: "#ffffff" },
+  });
+}
+
 export async function startDingTalkLogin() {
   const pendingSession: Pick<LoginSession, "cookies"> = { cookies: [] };
   const { url: redirectUrl } = await followRedirects(pendingSession, LOGIN_URL);
@@ -353,20 +370,7 @@ export async function startDingTalkLogin() {
   }
 
   const qrCode = generatePayload.result;
-  const qrContent =
-    "https://oapi.dingtalk.com/connect/qrcommit?" +
-    new URLSearchParams({
-      showmenu: "false",
-      code: qrCode,
-      appid: APP_ID,
-      redirect_uri: CALLBACK_URL,
-    });
-  const qrImage = await QRCode.toDataURL(qrContent, {
-    width: 448,
-    margin: 4,
-    errorCorrectionLevel: "M",
-    color: { dark: "#272421", light: "#ffffff" },
-  });
+  const qrImage = await renderLoginQr(qrCode);
 
   return createLoginSession({
     expiresAt: Date.now() + LOGIN_TTL_MS,
@@ -411,7 +415,7 @@ async function completeLogin(session: LoginSession, redirectUrl: string) {
   authenticateSession(session, exchangePayload.data, profile);
 }
 
-async function performPoll(session: LoginSession): Promise<SessionPayload> {
+export async function pollDingTalkLogin(session: LoginSession): Promise<SessionPayload> {
   if (session.stage === "authenticated" || session.stage === "expired" || session.stage === "error") {
     return { stage: session.stage, message: session.message, profile: session.profile };
   }
@@ -487,13 +491,4 @@ async function performPoll(session: LoginSession): Promise<SessionPayload> {
   }
 
   return { stage: session.stage, message: session.message, profile: session.profile };
-}
-
-export function pollDingTalkLogin(session: LoginSession) {
-  if (!session.pollPromise) {
-    session.pollPromise = performPoll(session).finally(() => {
-      session.pollPromise = undefined;
-    });
-  }
-  return session.pollPromise;
 }

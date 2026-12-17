@@ -18,24 +18,19 @@ const mocks = vi.hoisted(() => ({
     id: "session-id",
     stage: "authenticated",
     token: "test-token",
-    locatePromise: undefined as Promise<unknown> | undefined,
-    location: undefined as unknown,
   },
   locateCheckIn: vi.fn(),
   invalidateSession: vi.fn(),
+  saveSession: vi.fn(),
   isSwuUnauthorizedError: vi.fn<(value: unknown) => boolean>(() => false),
 }));
 
-vi.mock("next/headers", () => ({
-  cookies: vi.fn(async () => ({ get: vi.fn(() => ({ value: "session-id" })) })),
-}));
-vi.mock("@/lib/session-store", () => ({
-  SESSION_COOKIE: "swu_portal_session",
-  getLoginSession: vi.fn(() => mocks.session),
-}));
-vi.mock("@/lib/session-http", () => ({
+vi.mock("@/lib/session-http", async (original) => ({
+  ...await original<typeof import("@/lib/session-http")>(),
+  readSession: vi.fn(async () => ({ ...mocks.session })),
+  guardRequest: vi.fn(),
   invalidateSession: mocks.invalidateSession,
-  isSameOriginRequest: vi.fn(() => true),
+  saveSession: mocks.saveSession,
 }));
 vi.mock("@/lib/swu", () => ({
   locateCheckIn: mocks.locateCheckIn,
@@ -54,8 +49,6 @@ function request() {
 describe("反推签到坐标接口", () => {
   beforeEach(() => {
     process.env.SERVICE_ENABLED = "true";
-    mocks.session.locatePromise = undefined;
-    mocks.session.location = undefined;
     mocks.locateCheckIn.mockReset();
     mocks.invalidateSession.mockReset();
     mocks.isSwuUnauthorizedError.mockReset();
@@ -78,7 +71,7 @@ describe("反推签到坐标接口", () => {
     const responses = await Promise.all([first, second]);
     expect(await responses[0].json()).toEqual({ location: LOCATION });
     expect(await responses[1].json()).toEqual({ location: LOCATION });
-    expect(mocks.session.location).toEqual(LOCATION);
+    expect(mocks.saveSession).toHaveBeenCalledWith(expect.any(Request), expect.objectContaining({ location: LOCATION }));
   });
 
   it("反推返回未落在范围内时也如实返回结果", async () => {
@@ -88,7 +81,7 @@ describe("反推签到坐标接口", () => {
     const response = await POST(request());
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ location: outside });
-    expect(mocks.session.location).toEqual(outside);
+    expect(mocks.saveSession).toHaveBeenCalledWith(expect.any(Request), expect.objectContaining({ location: outside }));
   });
 
   it("上游认证失效时清除会话并返回 401", async () => {
@@ -98,7 +91,7 @@ describe("反推签到坐标接口", () => {
 
     const response = await POST(request());
     expect(response.status).toBe(401);
-    expect(mocks.invalidateSession).toHaveBeenCalledWith(expect.any(Request), "session-id");
+    expect(mocks.invalidateSession).toHaveBeenCalledWith(expect.any(Request));
   });
 
   it("其它失败返回 502 并带上原因", async () => {

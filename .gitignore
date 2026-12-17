@@ -18,7 +18,9 @@ next-env.d.ts
 
 # Environment
 .env
-.env*.local
+.env.*
+!.env.example
+.vercel/
 
 # Debug
 npm-debug.log*

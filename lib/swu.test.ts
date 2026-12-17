@@ -124,7 +124,7 @@ describe("校内资料和签到逻辑", () => {
       state: "on_leave",
       message: "当前处于已批准的请假时段，无需签到",
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 请假与任务并行查询
   });
 
   it("当前时间处于任意一条已批准请假区间时无需签到", async () => {
@@ -155,7 +155,7 @@ describe("校内资料和签到逻辑", () => {
       state: "on_leave",
       message: "当前处于已批准的请假时段，无需签到",
     });
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2); // 请假与任务并行查询
   });
 
   it("未知任务状态不会开放签到", async () => {
@@ -194,7 +194,7 @@ describe("校内资料和签到逻辑", () => {
     });
   });
 
-  it("缺少有效开放时间时不会开放签到", async () => {
+  it("缺少开放时间时按北京时间 21:00 至 23:30 判断", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       if (url.includes("listSelfLeaveData")) {
@@ -206,9 +206,11 @@ describe("校内资料和签到逻辑", () => {
       });
     }));
 
+    await expect(getCheckInStatus("test-token")).resolves.toMatchObject({ state: "available" });
+    vi.setSystemTime(new Date("2026-07-16T15:31:00Z"));
     await expect(getCheckInStatus("test-token")).resolves.toEqual({
       state: "unavailable",
-      message: "签到任务缺少有效的开放时间，不可提交",
+      message: "签到开放时间为 21:00–23:30",
     });
   });
 

@@ -5,24 +5,20 @@ const mocks = vi.hoisted(() => ({
     id: "session-id",
     stage: "authenticated",
     token: "test-token",
-    checkInPromise: undefined as Promise<unknown> | undefined,
   },
   getCheckInStatus: vi.fn(),
   invalidateSession: vi.fn(),
+  saveSession: vi.fn(),
   isSwuUnauthorizedError: vi.fn<(value: unknown) => boolean>(() => false),
   submitCheckIn: vi.fn(),
 }));
 
-vi.mock("next/headers", () => ({
-  cookies: vi.fn(async () => ({ get: vi.fn(() => ({ value: "session-id" })) })),
-}));
-vi.mock("@/lib/session-store", () => ({
-  SESSION_COOKIE: "swu_portal_session",
-  getLoginSession: vi.fn(() => mocks.session),
-}));
-vi.mock("@/lib/session-http", () => ({
+vi.mock("@/lib/session-http", async (original) => ({
+  ...await original<typeof import("@/lib/session-http")>(),
+  readSession: vi.fn(async () => ({ ...mocks.session })),
+  guardRequest: vi.fn(),
   invalidateSession: mocks.invalidateSession,
-  isSameOriginRequest: vi.fn(() => true),
+  saveSession: mocks.saveSession,
 }));
 vi.mock("@/lib/swu", () => ({
   getCheckInStatus: mocks.getCheckInStatus,
@@ -35,7 +31,6 @@ import { GET, POST } from "@/app/api/check-in/route";
 describe("签到接口并发保护", () => {
   beforeEach(() => {
     process.env.SERVICE_ENABLED = "true";
-    mocks.session.checkInPromise = undefined;
     mocks.getCheckInStatus.mockReset();
     mocks.invalidateSession.mockReset();
     mocks.isSwuUnauthorizedError.mockReset();
@@ -69,6 +64,6 @@ describe("签到接口并发保护", () => {
 
     const response = await GET(new Request("http://localhost/api/check-in"));
     expect(response.status).toBe(401);
-    expect(mocks.invalidateSession).toHaveBeenCalledWith(expect.any(Request), "session-id");
+    expect(mocks.invalidateSession).toHaveBeenCalledWith(expect.any(Request));
   });
 });

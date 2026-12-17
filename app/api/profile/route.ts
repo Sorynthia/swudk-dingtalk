@@ -1,36 +1,20 @@
-import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
-
-import {
-  getLoginSession,
-  SESSION_COOKIE,
-} from "@/lib/session-store";
-import { invalidateSession } from "@/lib/session-http";
-import { getStudentProfile, isSwuUnauthorizedError } from "@/lib/swu";
-import { serviceUnavailableResponse } from "@/lib/service-http";
-import { isServiceEnabled } from "@/lib/service-status";
+import { authenticatedRoute } from "@/lib/authenticated-route";
+import { saveSession } from "@/lib/session-http";
+import { getStudentProfile } from "@/lib/swu";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
-  if (!isServiceEnabled()) return serviceUnavailableResponse();
-  const cookieStore = await cookies();
-  const session = getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
-  if (!session?.token || session.stage !== "authenticated") {
-    return NextResponse.json({ message: "请重新登录" }, { status: 401 });
-  }
-
-  try {
+  return authenticatedRoute(request, "信息刷新失败", async (session) => {
     const profile = await getStudentProfile(session.token);
-    session.profile = profile;
-    return NextResponse.json({ profile });
-  } catch (error) {
-    if (isSwuUnauthorizedError(error)) {
-      await invalidateSession(request, session.id);
-      return NextResponse.json({ message: "登录状态已失效，请重新登录" }, { status: 401 });
+    if (profile.studentId !== session.profile?.studentId ||
+        profile.dormitory?.address !== session.profile.dormitory?.address ||
+        profile.dormitory?.checkInRadius !== session.profile.dormitory?.checkInRadius) {
+      delete session.location;
     }
-    const message = error instanceof Error ? error.message : "信息刷新失败";
-    return NextResponse.json({ message }, { status: 502 });
-  }
+    session.profile = profile;
+    await saveSession(request, session);
+    return { profile, location: session.location };
+  });
 }

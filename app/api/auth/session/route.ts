@@ -1,36 +1,21 @@
-import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 
-import {
-  deleteLoginSession,
-  getSessionCookieOptions,
-  getLoginSession,
-  SESSION_COOKIE,
-} from "@/lib/session-store";
-import { serviceUnavailableResponse } from "@/lib/service-http";
-import { isServiceEnabled } from "@/lib/service-status";
+import { guardRequest, invalidateSession, isSameOriginRequest, readSession } from "@/lib/session-http";
+import { sessionPayload } from "@/lib/session-payload";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  if (!isServiceEnabled()) return serviceUnavailableResponse();
-  const cookieStore = await cookies();
-  const session = getLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
-  if (!session) return NextResponse.json({ stage: "unauthenticated" });
-
-  return NextResponse.json({
-    stage: session.stage,
-    message: session.message,
-    qrImage: session.stage === "waiting" || session.stage === "scanned" ? session.qrImage : undefined,
-    expiresAt: session.stage === "waiting" || session.stage === "scanned" ? session.expiresAt : undefined,
-    profile: session.stage === "authenticated" ? session.profile : undefined,
-  });
+  const denied = guardRequest();
+  if (denied) return denied;
+  return NextResponse.json(await sessionPayload(await readSession()));
 }
 
 export async function DELETE(request: Request) {
-  const cookieStore = await cookies();
-  deleteLoginSession(cookieStore.get(SESSION_COOKIE)?.value);
-  cookieStore.set(SESSION_COOKIE, "", { ...getSessionCookieOptions(request), maxAge: 0 });
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ message: "请求来源无效" }, { status: 403 });
+  }
+  await invalidateSession(request);
   return NextResponse.json({ stage: "unauthenticated" });
 }
