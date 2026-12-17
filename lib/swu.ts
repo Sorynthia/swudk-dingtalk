@@ -7,7 +7,10 @@ import {
   solveCheckInCoordinates,
   verifyCheckInLocation,
 } from "@/lib/location";
+import { fetchSwuJson as fetchJson, isSwuUnauthorizedError, SwuUnauthorizedError } from "@/lib/swu-http";
 import type { ApiRecord, CheckInLocation, CheckInStatus, StudentProfile } from "@/lib/types";
+
+export { isSwuUnauthorizedError, SwuUnauthorizedError } from "@/lib/swu-http";
 
 const USER_URL = "https://of.swu.edu.cn/gateway/fighter-middle/api/auth/user?appType=fighter-portal";
 const DORMITORY_URL = "https://of.swu.edu.cn/gateway/fighter-baida/api/cqlc/getDormitory";
@@ -44,23 +47,6 @@ interface CheckInContext {
 }
 
 const SUCCESS_CODES = new Set(["0", "200", "20000", "00000", "success", "ok", "true"]);
-const RETRYABLE_HTTP_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
-
-function isRetryableNetworkError(error: unknown) {
-  return error instanceof TypeError
-    || (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError"));
-}
-
-export class SwuUnauthorizedError extends Error {
-  constructor(message = "校内登录状态已失效") {
-    super(message);
-    this.name = "SwuUnauthorizedError";
-  }
-}
-
-export function isSwuUnauthorizedError(error: unknown): error is SwuUnauthorizedError {
-  return error instanceof SwuUnauthorizedError;
-}
 
 function asRecord(value: unknown): ApiRecord | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -161,48 +147,6 @@ function pullText(value: unknown): string | null {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   return null;
-}
-
-async function fetchJson<T>(
-  url: string,
-  token: string,
-  init?: RequestInit,
-  options: { retry?: boolean } = {},
-): Promise<T> {
-  for (let attempt = 0; attempt < (options.retry ? 2 : 1); attempt += 1) {
-    try {
-      const response = await fetch(url, {
-        ...init,
-        cache: "no-store",
-        signal: AbortSignal.timeout(10_000),
-        headers: {
-          "fighter-auth-token": token,
-          ...init?.headers,
-        },
-      });
-
-      if (response.status === 401 || response.status === 403) {
-        throw new SwuUnauthorizedError();
-      }
-      if (!response.ok) {
-        if (options.retry && attempt === 0 && RETRYABLE_HTTP_STATUS.has(response.status)) {
-          continue;
-        }
-        throw new Error(`校内服务请求失败（HTTP ${response.status}）`);
-      }
-
-      try {
-        return (await response.json()) as T;
-      } catch {
-        throw new Error("校内服务返回了无法解析的数据");
-      }
-    } catch (error) {
-      if (error instanceof SwuUnauthorizedError) throw error;
-      if (options.retry && attempt === 0 && isRetryableNetworkError(error)) continue;
-      throw error;
-    }
-  }
-  throw new Error("校内服务请求失败");
 }
 
 function isFailedResult(value: unknown) {

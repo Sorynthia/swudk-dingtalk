@@ -11,7 +11,9 @@ export const dynamic = "force-dynamic";
 const poll = singleFlight<{ updated: LoginSession; payload: SessionPayload }>();
 
 export async function GET(request: Request) {
-  const denied = guardRequest();
+  // Polling contacts DingTalk and may persist an updated login session cookie,
+  // so this GET still needs the same-origin check used by other stateful routes.
+  const denied = guardRequest(request);
   if (denied) return denied;
   const session = await readSession();
   if (!session) {

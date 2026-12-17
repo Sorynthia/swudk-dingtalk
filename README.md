@@ -1,6 +1,6 @@
 # 钉钉扫码打卡
 
-面向西南大学校园场景的钉钉扫码打卡工具。基于 Next.js App Router 实现前后端一体化，所有认证和打卡逻辑在服务端处理，浏览器只接收二维码、登录状态和脱敏后的学生信息。
+面向西南大学校园场景的钉钉扫码打卡工具。基于 Next.js App Router 实现前后端一体化，所有认证和打卡逻辑在服务端处理，浏览器接收二维码、登录状态以及页面所需的学生和住宿信息。
 
 > 本项目不是学校官方系统。打卡结果应以目标校园系统的实际记录为准。
 
@@ -9,7 +9,7 @@
 - 按需生成钉钉登录二维码并轮询授权状态
 - 查询学号、住宿地址、打卡半径和当前打卡状态
 - 反推签到坐标：从登记坐标（没有就用内置默认起点）开始调 verify，直到判定落在签到范围内
-- 反推成功后才允许提交临时打卡；坐标缓存在浏览器 localStorage，换账号或换地址自动失效
+- 反推成功后才允许提交临时打卡；坐标保存在加密会话中，6 小时后失效
 
 ## 打卡流程
 
@@ -17,7 +17,7 @@
 2. 取学号、住宿地址、签到半径（宿舍接口空 body 即可）
 3. 点「反推签到坐标」，服务端反复调 verify 修正坐标，直到 `isArea` 为真
 4. 反推到坐标后才解锁「执行临时签到」按钮；提交时用的是反推并通过验证的坐标
-5. 反推结果按账号 + 地址缓存在 localStorage（6 小时），刷新页面不用重跑
+5. 反推结果随加密会话保存 6 小时，刷新页面不用重跑；刷新住宿信息后若账号、地址或半径变化，旧坐标会清除
 
 ## 技术栈
 
@@ -57,18 +57,30 @@ pnpm start
 ├── app/
 │   ├── layout.tsx         # 根布局
 │   ├── page.tsx           # 前端页面
+│   ├── icon.svg           # 站点图标
 │   └── api/               # 服务端 API Routes
 │       ├── auth/          # 认证接口
 │       ├── check-in/      # 打卡接口
 │       └── profile/       # 用户信息接口
 ├── components/
-│   └── ui/               # shadcn/ui 组件
+│   ├── ui/               # shadcn/ui 组件
+│   ├── app-shell.tsx      # 客户端会话状态与页面切换
+│   ├── dashboard.tsx      # 已登录工作台
+│   ├── login-screen.tsx   # 登录界面
+│   ├── maintenance-screen.tsx # 服务关闭界面
+│   └── site-header.tsx    # 公共顶栏
 ├── lib/
-│   ├── location.ts       # verify 接口封装与经纬度反推
-│   ├── check-in-cache.ts # 反推坐标的 localStorage 缓存
-│   └── swu.ts            # 校内接口封装
-└── public/               # 静态资源
+│   ├── app-shell-utils.ts      # 前端数据校验与展示格式化
+│   ├── authenticated-route.ts # 统一处理已登录 API
+│   ├── session-store.ts       # 加密会话 Cookie
+│   ├── dingtalk.ts            # 钉钉登录接口
+│   ├── swu.ts                 # 校内业务接口
+│   ├── swu-http.ts            # 校内 HTTP 请求封装
+│   └── location.ts            # verify 接口与坐标反推
+└── DEPLOYMENT.md              # Vercel 与自托管说明
 ```
+
+项目不依赖数据库。会话以加密 Cookie 保存，登录 token 和钉钉登录 Cookie 通过 HttpOnly Cookie 传递，不会序列化到页面；二维码图片会单独返回给浏览器。进程内限流和并发合并只在当前实例有效，相关部署边界见[部署指南](./DEPLOYMENT.md)。
 
 ## 单机部署
 

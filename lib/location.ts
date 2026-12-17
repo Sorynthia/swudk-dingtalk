@@ -1,5 +1,7 @@
 import "server-only";
 
+import { fetchSwuResponse, SwuUnauthorizedError } from "@/lib/swu-http";
+
 /**
  * 按 verify 接口返回的距离反推落在签到范围内的经纬度。
  *
@@ -153,19 +155,11 @@ export async function verifyCheckInLocation(
   const url = new URL(VERIFY_URL);
   url.searchParams.set("businessKey", VERIFY_BUSINESS_KEY);
 
-  const response = await fetch(url, {
+  const response = await fetchSwuResponse(url.toString(), token, {
     method: "POST",
-    cache: "no-store",
-    signal: AbortSignal.timeout(10_000),
-    headers: {
-      "fighter-auth-token": token,
-      "Content-Type": "application/json;charset=UTF-8",
-    },
+    headers: { "Content-Type": "application/json;charset=UTF-8" },
     body: JSON.stringify({ mapData }),
   });
-  if (response.status === 401 || response.status === 403) {
-    throw new Error(`认证 token 已失效：HTTP ${response.status}`);
-  }
 
   let payload: Record<string, unknown>;
   try {
@@ -174,13 +168,21 @@ export async function verifyCheckInLocation(
     throw new Error("签到地址验证接口返回了无法解析的数据");
   }
 
-  const code = payload.code ?? payload.status;
-  if (code !== undefined && code !== null && !["0", "200", "success", "ok", "true"].includes(String(code).trim().toLowerCase())) {
+  const data = payload.data && typeof payload.data === "object" && !Array.isArray(payload.data)
+    ? payload.data as Record<string, unknown>
+    : undefined;
+  const code = payload.code ?? payload.status ?? data?.code ?? data?.status;
+  const normalizedCode = code === undefined || code === null
+    ? undefined
+    : String(code).trim().toLowerCase();
+  if (normalizedCode && !["0", "200", "success", "ok", "true"].includes(normalizedCode)) {
     const message = String(payload.msg ?? payload.message ?? "未知错误");
+    if (normalizedCode === "401" || normalizedCode === "403" || /登录|认证|token/i.test(message)) {
+      throw new SwuUnauthorizedError(message);
+    }
     throw new Error(`签到地址验证失败：${message}`);
   }
 
-  const data = payload.data && typeof payload.data === "object" ? (payload.data as Record<string, unknown>) : undefined;
   const isArea = data?.isArea;
   if (typeof isArea !== "boolean") throw new Error("签到地址验证接口响应缺少 data.isArea");
 
